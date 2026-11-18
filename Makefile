@@ -7,7 +7,7 @@ FL_JOBS ?= 3
 export FL_JOBS
 GENERATOR := $(shell command -v ninja >/dev/null 2>&1 && echo Ninja || echo "Unix Makefiles")
 
-.PHONY: all build test t1-full ci demo clean distclean rocksdb
+.PHONY: all build test t1-full tsan ci demo clean distclean rocksdb
 
 all: build
 
@@ -29,6 +29,17 @@ test: build
 t1-full: build
 	nice -n 10 ctest --test-dir $(BUILD_DIR) --output-on-failure -V -L t1_full
 
+# ThreadSanitizer: our code and the tests instrumented, in build-tsan/ (RocksDB itself is
+# not instrumented; tests/tsan.supp explains the two RocksDB-internal suppressions).
+# Runs the store, lock, concurrency, failpoint and T3 tests.
+# setarch -R turns off address randomization, which TSan needs on newer kernels.
+TSAN_FILTER ?= Store*:Concurrency*:Failpoint*:StoreFailpoint*:PauseTest*:LockManager*:LockOrder*
+tsan: rocksdb
+	cmake -S . -B build-tsan -G "$(GENERATOR)" -DFL_WERROR=ON -DFL_TSAN=ON
+	cmake --build build-tsan --parallel $(FL_JOBS) --target forgetlsm_tests
+	TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 suppressions=$(CURDIR)/tests/tsan.supp" nice -n 10 setarch -R \
+	  build-tsan/tests/forgetlsm_tests --gtest_filter='$(TSAN_FILTER)'
+
 ci:
 	scripts/ci.sh
 
@@ -37,7 +48,7 @@ demo:
 	@exit 1
 
 clean:
-	rm -rf $(BUILD_DIR)
+	rm -rf $(BUILD_DIR) build-tsan
 
 # Also removes the RocksDB checkout and build (refetch takes a few minutes).
 distclean: clean

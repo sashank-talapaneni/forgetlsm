@@ -1,0 +1,12 @@
+# ThreadSanitizer suppressions for `make tsan` (Prompt 4, P2a).
+#
+# The pinned RocksDB (third_party/VERSIONS) is built without -fsanitize=thread. Its
+# lock-free memtable skiplist and its reference-counted table readers synchronise
+# through std::atomic operations compiled into that uninstrumented library, which TSan
+# cannot see, so it reports races on memory that RocksDB itself owns and protects.
+# Before these lines were added, every report (15 in the first run, 2026-11-19) had its
+# WRITE inside one of the two RocksDB functions below, on RocksDB-owned memory (memtable
+# arena blocks; an SST index reader freed by a compaction thread). Only those write
+# sites are suppressed: a race on ForgetLSM's own memory is still reported.
+race:rocksdb::MemTable::Add
+race:rocksdb::BinarySearchIndexReader::~BinarySearchIndexReader

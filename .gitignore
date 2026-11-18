@@ -1,4 +1,5 @@
 build/
+build-tsan/
 third_party/rocksdb/
 results/
 *.log
