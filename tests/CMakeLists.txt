@@ -23,7 +23,7 @@ add_executable(forgetlsm_tests
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
 gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60)
 
-# Full T1 profile (seeds 1-100 x 10,000 ops). Not part of `make test`: run `make t1-full`.
+# Full T1 profile (seeds 1-60 x 10,000 ops; reduced from 1-100, docs/decisions.md ADR-7). Not part of `make test`: run `make t1-full`.
 add_executable(forgetlsm_t1_full differential_test.cpp)
 target_compile_definitions(forgetlsm_t1_full PRIVATE FL_T1_FULL=1)
 target_link_libraries(forgetlsm_t1_full PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)

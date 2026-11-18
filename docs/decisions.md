@@ -48,3 +48,8 @@ Decisions:
 2. Block cache: one LRU cache of 64 MiB shared by all four column families.
 3. level_compaction_dynamic_level_bytes = false (pinned with the other options), so L1 = 16 MiB and L2 = 160 MiB and the default dataset spans L0-L2 as the protocol expects.
 4. T1 query set, every 100 operations and for every record: history; read_current; read_valid_at at every distinct v in {start - 1, start, end - 1, end} of the record's valid intervals; read_known_at at every distinct k in the same set of its transaction intervals; read_bitemporal at each version's own 4 v points x 4 k points. Seeds run in parallel threads, each with its own database directory.
+
+## ADR-7 T1 full profile reduced to seeds 1-60 (2026-11-18, team decision)
+Problem: docs/evaluation.md T1 defines the differential test as seeds 1-100 x 10,000 operations. On the development laptop one 3-seed batch takes about 6 minutes on 3 threads (the session's deliberate 3-CPU quota), and an earlier unthrottled run overheated the laptop and shut it down.
+Decision: T1 full profile reduced from seeds 1-100 to 1-60 by team decision; reason: laptop thermal constraints and 42+ seeds already passed with 0 failures; the fast profile still runs on every make test.
+This is a deviation from the Evaluation tab T1 definition (seeds 1-100); the team updates docs/evaluation.md itself. `make t1-full`, `scripts/t1_batches.sh` and the FullT1Profile test now default to and accept seeds 1-60 only. The fast profile (seeds 1-10 x 2,000 ops) is unchanged.

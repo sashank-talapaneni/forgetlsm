@@ -7,11 +7,12 @@
 // I1-I4 are checked on both sides, and the store is sometimes closed and reopened.
 //
 //   Fast profile  (make test):    seeds 1-10,  2,000 ops each.
-//   Full profile  (make t1-full): seeds 1-100, 10,000 ops each (built only with FL_T1_FULL).
+//   Full profile  (make t1-full): seeds 1-60, 10,000 ops each (built only with FL_T1_FULL).
+//   (docs/evaluation.md T1 says 1-100; reduced to 1-60 by team decision, docs/decisions.md ADR-7.)
 // Seeds run in parallel threads, each with its own database directory.
 // Thread count = FL_JOBS (default min(6, hardware threads)); the laptop overheats at 22.
 // T1_SEEDS=first-last runs only that part of the full profile (for batched runs);
-// the full profile is complete when every batch of seeds 1-100 has passed.
+// the full profile is complete when every batch of seeds 1-60 has passed.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -266,11 +267,11 @@ TEST(Differential, FastProfile) { RunProfile("fast", 1, 10, 2000); }
 
 #ifdef FL_T1_FULL
 TEST(Differential, FullT1Profile) {
-  std::uint64_t first = 1, last = 100;
+  std::uint64_t first = 1, last = 60;
   if (const char* env = std::getenv("T1_SEEDS")) {
     unsigned long long a = 0, b = 0;
     ASSERT_EQ(std::sscanf(env, "%llu-%llu", &a, &b), 2) << "T1_SEEDS must be first-last";
-    ASSERT_TRUE(a >= 1 && a <= b && b <= 100) << "T1_SEEDS must lie within 1-100";
+    ASSERT_TRUE(a >= 1 && a <= b && b <= 60) << "T1_SEEDS must lie within 1-60";
     first = a;
     last = b;
   }

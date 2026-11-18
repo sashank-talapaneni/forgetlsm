@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the full T1 profile (seeds 1-100 x 10,000 ops) in batches, resumably.
+# Runs the full T1 profile (seeds 1-60 x 10,000 ops; reduced from 1-100, docs/decisions.md ADR-7)
+# in batches, resumably.
 # After each batch it appends one line to the "Full T1 progress" section at the
 # end of STATUS.md, commits STATUS.md and pushes, so a shutdown loses at most
 # one batch. On restart it continues after the last passed batch recorded there.
@@ -17,6 +18,7 @@ set -u
 cd "$(dirname "$0")/.."
 BATCH=${BATCH:-3}
 export FL_JOBS=${FL_JOBS:-3}
+LAST_SEED=60   # full T1 profile = seeds 1-60 (ADR-7)
 HOT_C=${HOT_C:-90}
 COOL_C=${COOL_C:-75}
 AC_FILE=${AC_FILE:-/sys/class/power_supply/AC0/online}
@@ -59,8 +61,8 @@ guard() {
 done_upto=$(grep -oE '^- seeds [0-9]+-[0-9]+: PASSED' STATUS.md | sed -E 's/.*-([0-9]+): PASSED/\1/' | sort -n | tail -1)
 first=$(( ${done_upto:-0} + 1 ))
 
-while [ "$first" -le 100 ]; do
-  last=$(( first + BATCH - 1 )); [ "$last" -gt 100 ] && last=100
+while [ "$first" -le "$LAST_SEED" ]; do
+  last=$(( first + BATCH - 1 )); [ "$last" -gt "$LAST_SEED" ] && last=$LAST_SEED
   log="$LOGDIR/seeds-$first-$last.log"
   guard
   echo "=== seeds $first-$last start $(date -Is), CPU package $(pkg_temp) C"
@@ -84,4 +86,4 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" || echo "commit failed"
   [ "$rc" -eq 0 ] || { echo "=== stopping: seeds $first-$last failed"; exit 1; }
   first=$(( last + 1 ))
 done
-echo "=== all seeds 1-100 passed $(date -Is)"
+echo "=== all seeds 1-$LAST_SEED passed $(date -Is)"

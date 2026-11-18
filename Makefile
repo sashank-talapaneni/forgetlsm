@@ -22,7 +22,8 @@ build: rocksdb
 test: build
 	ctest --test-dir $(BUILD_DIR) --output-on-failure -j $(FL_JOBS) -LE t1_full
 
-# Full T1 differential profile: seeds 1-100 x 10,000 operations (docs/evaluation.md T1).
+# Full T1 differential profile: seeds 1-60 x 10,000 operations (docs/evaluation.md T1 says 1-100;
+# reduced to 1-60 by team decision, docs/decisions.md ADR-7).
 # Runs under nice -n 10 so a long run does not starve the machine.
 # Batches: T1_SEEDS=1-10 make t1-full runs only seeds 1-10. Threads = FL_JOBS.
 t1-full: build
