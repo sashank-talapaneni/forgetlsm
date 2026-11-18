@@ -1,7 +1,9 @@
 # STATUS
 Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP LEFT: the full T1 profile has not finished yet. Do not start Prompt 4 until it passes.
 
-## Where Prompt 3 stopped (2026-11-18)
+## Where Prompt 3 stopped (2026-11-18 21:32, session wound down on request)
+- Full T1 profile: seeds 1-42 PASSED (0 failures), seeds 43-100 NOT RUN YET. The runner was stopped cleanly between batches; nothing is half-done. See "Full T1 progress" at the end.
+- Remaining: 58 seeds = 20 batches of about 6 min = about 2 h on 3 threads. Resume with step 1 below; the script starts at seed 43 by itself.
 - The earlier `make t1-full` run used all 22 hardware threads (the T1 pool ignored FL_JOBS), which is the likely cause of the overheating shutdown. Fixed in d5ce37b: T1 threads = FL_JOBS (default min(6, hw)); `T1_SEEDS=first-last` runs one part of the full profile; one progress line per seed. make test 133/133 with FL_JOBS=3 (fast profile 65 s on 3 threads).
 - The full T1 profile runs in batches through `scripts/t1_batches.sh` under nice -n 10. Seeds 1-24 ran as 3-seed batches on 3 threads (about 6 min each, CPU package about 66 C). Seeds 25-36 ran as 6-seed batches on 6 threads: no speedup (about 740 s per batch), because Claude Code's commands run under a 3-CPU cgroup quota (cpu.max 300000/100000) that the user set on purpose; do not change it. From seed 37 (2026-11-18 21:18): back to 3-seed batches on 3 threads (the script default). Before each batch the script pauses while the charger is unplugged (AC0 online = 0) or while the CPU package is above 90 C (resumes below 75 C). After each batch the script appends a line to "Full T1 progress" at the end of this file, commits and pushes. It resumes after the last PASSED line and stops at the first failure.
 
