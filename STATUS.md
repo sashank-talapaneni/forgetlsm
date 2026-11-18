@@ -1,5 +1,5 @@
 # STATUS
-Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, trace replayer, T15), Prompt 5 complete. GATE 1 PASSED. Next: Prompt 6 (P3: policy + erasure front half). Wait for the user before starting it.
+Phase: P3a DONE (retention, holds, eligibility engine, erasure check in every read/write path), Prompt 6 complete; gate `make test` PASSED (190/190). Next: Prompt 7 (P3b: request persistence, steps 1-3, postponement/recheck, --stop-after/resume, T16, T21). Wait for the user before starting it. Gate 1 passed earlier (below).
 
 ## Gate 1 (2026-11-19)
 - T1 differential, seeds 1-60 x 10,000 ops (ADR-7): PASSED (Prompt 3; "Full T1 progress" below).
@@ -8,6 +8,14 @@ Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, tr
 - T4 atomic commit: PASSED, all 200 SIGKILL runs (scripts/t4_batches.sh, 10 batches of 20, about 2 s each; "Full T4 progress" below). The 20-run short profile runs in `make test`.
 - T15 determinism: PASSED (T15.SameTraceSameSeedReplaysIdentically: 1,872-line trace replayed twice, every output and the final state identical).
 - make test 171/171. Fresh-clone gate on 063b9b0: `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` -> PASS, 171/171 tests.
+
+## How Prompt 6 ended (2026-11-19)
+- ADR-10 (team answers): T5/T6 split (eligibility now, request_erasure parts in Prompt 7, key file in P4); H value 25 bytes and X value 9 bytes, request state codes 1-7; set_retention draws a T that is not stored; hold edge cases (hold_id = T, NOT_FOUND rules, release_hold allowed on a blocked subject, found by scanning H keys).
+- src/engine/value_codec: HoldValue, BlockedValue, HoldScope, RequestState. src/engine/policy.{h,cpp}: pure EvaluateEligibility(today, records, holds) with every reason and recheck_day / recheck_on_hold_release.
+- Store: set_retention, place_hold, release_hold, EvaluateEligibility(external_id) (exclusive lock, writes nothing), check_subject_state reads the X entry (reads ERASED, writes SUBJECT_ERASING) under the shared/exclusive subject lock; TestOnlyWriteBlockedEntry (compiled only with FL_FAILPOINTS) stands in for step 3. DumpAll shows holds and the X entry. ScanMaxTxTime covers H (hold_id, placed_at, released_at) and X (request_id).
+- Tests: tests/policy_test.cpp (6), tests/policy_store_test.cpp (11: Retention, Holds, T6 x2 incl. byte-identical raw dump of every CF, T5Eligibility x2, ErasureCheck x3 incl. restart and FL_JOBS-thread race), value codec H/X (2), RestartFloor +2.
+- Deliberate failures (done, restored): (1) X check skipped in the read path -> 3 ErasureCheck tests failed (race: "400 reads ok, 0 ERASED"); (2) whole-subject rule reduced to the first record -> 3 Eligibility tests failed but the store T6 did not, so T6.WholeSubjectRuleHoldsWhicheverRecordIsInRetention was added and fails under that break too.
+- make tsan (ErasureCheck, T5Eligibility, T6, Holds, Retention, RestartFloor, Concurrency): 21 tests, 0 warnings.
 
 ## How Prompt 5 ended (2026-11-19)
 - ADR-9 (team answers): floor restored by a scan on open; T15 in a deterministic replay mode; own JSON parser; payload filler/canary fixed now.
@@ -39,13 +47,14 @@ Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, tr
   - T1 fast profile in `make test`: seeds 1-10 x 2,000 ops, ~13 s. Full profile `make t1-full`: seeds 1-60 x 10,000 ops (reduced from 1-100, ADR-7): all 60 passed.
   - Deliberate-failure check: a store that skips the tx_end rewrite, and one with a wrong left-remainder end, both failed all 10 fast seeds at op 4. Restored afterwards.
   - Prompt 3 end: full T1 reduced to seeds 1-60 by team decision (ADR-7; deviates from docs/evaluation.md T1, which the team updates itself); all 60 passed; fresh-clone gate passed on 53a3fbf.
+- P3a (Prompt 6): see "How Prompt 6 ended" above. Files: src/engine/policy.{h,cpp}, value_codec.{h,cpp} (H, X), store.{h,cpp}, tests/{policy_test,policy_store_test}.cpp, tests/value_codec_test.cpp, tests/restart_floor_test.cpp, docs/decisions.md (ADR-10).
 - P2b (Prompt 5): see "How Prompt 5 ended" above. Files: src/engine/json.{h,cpp}, src/bench/replayer.{h,cpp}, store.{h,cpp} (ScanMaxTxTime), clock.{h,cpp} (raise_floor), tests/{crash_child,crash_test,replayer_test,restart_floor_test,json_test,replay_driver}.cpp, tests/{crash_ops,trace_gen}.h, tests/data/worked_example.jsonl, scripts/t4_batches.sh.
 - P2a (Prompt 4): see "How Prompt 4 ended" above. Files: src/engine/lock_manager.{h,cpp}, src/engine/failpoint.{h,cpp}, store.{h,cpp} (CorrectLocked, locks, failpoints), tests/{store_t3,concurrency,failpoint,lock_manager}_test.cpp, tests/state_text.h, tests/test_util.h (FlJobs), tests/tsan.supp.
 
-## After Prompt 5: next 3 steps (Prompt 6, P3; wait for the user first)
-1. Failing tests T5, T6, T16 (policy/erasure front half); the X/Q entries and check_subject_state() in every read and write path.
-2. Eligibility engine (retention, SUBJECT/RECORD holds), postponement with reasons and recheck_day, request persistence, erasure steps 1-3.
-3. Extend tests/restart_floor_test.cpp and ScanMaxTxTime() with every new commit type (H hold_id, Q request_id/timestamps, X), and the replayer with set_retention, place_hold, release_hold, request_erasure, cancel_erasure, erasure_status.
+## After Prompt 6: next 3 steps (Prompt 7, P3b; wait for the user first)
+1. Failing tests T16, T21 and T5/T6 through request_erasure; Q value bytes (needs an ADR like ADR-10 item 2) and request_id = T.
+2. request_erasure (step 1), the erasure worker running steps 2-3 (eligibility + X entry + Q state in one exclusive-lock batch, replacing TestOnlyWriteBlockedEntry in tests), postponement with stored reason, recheck triggers and automatic authorization, --stop-after block / resume (ADR-1), recovery of steps 1-3 on open.
+3. Extend ScanMaxTxTime + tests/restart_floor_test.cpp with Q (request_id, authorized_at, ...), and the replayer with set_retention, place_hold, release_hold, request_erasure, cancel_erasure, erasure_status.
 
 ## Decisions made (not in spec)
 - ADR-2 key bytes, ADR-3 trace args, ADR-4 OpenSSL pin, ADR-5 model details, ADR-6 value bytes / shared 64 MiB block cache / level_compaction_dynamic_level_bytes=false / T1 query set, ADR-7 T1 full profile = seeds 1-60.
@@ -55,6 +64,8 @@ Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, tr
 - The TxTimeSource is owned by the caller and kept across a store reopen. Store::Open raises it above every stored transaction time (ADR-9 item 1, Prompt 5), so a real restart keeps D3.
 - A git remote exists (origin, GitHub); `git push` works.
 - ADR-8 locking: reads shared on the subject stripe (spec section 9), external-ID stripes for first inserts, lock order external-ID -> subject -> commit, commit mutex covers T + build + Write, token re-resolved under the lock (retry <= 8), failpoints ON except Release builds, test threads = FL_JOBS (default 3), concurrency tests max(2, FL_JOBS).
+- ADR-10: see "How Prompt 6 ended". Eligibility reasons are ordered retention (by record_id) then holds (by hold_id); recheck_day is empty while a hold is active (my reading of spec section 5).
+- check_subject_state treats every X entry as blocking whatever state it carries (the X entry is written at ACCESS_BLOCKED and kept permanently).
 - ADR-9: restart floor by scan (no new key), T15 deterministic mode, own JSON parser, payload filler and canary fixed (src/bench/replayer.cpp BuildPayload).
 - The trace schema lists `canary` only for insert_record; the replayer follows it strictly (correct rejects `canary`). Spec section 11 says test subjects carry the canary in every payload: P6b must decide how corrections of canary subjects get it (open point, not blocking).
 - TSan runs with tests/tsan.supp (two RocksDB-internal write sites) because the pinned RocksDB is not instrumented.
@@ -69,6 +80,7 @@ Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, tr
 - `make t4-full` / `T4_RUNS=1-20 make t4-full`: full T4 crash profile; `FL_JOBS=3 BATCH=20 scripts/t4_batches.sh > /tmp/t4-batches.log 2>&1` runs it in resumable batches (MAX_BATCHES=N to stop early).
 - `build/tests/forgetlsm_tests --gtest_filter='CrashT4*:T15*:Replayer*:RestartFloor*:Json*'`: the Prompt 5 tests
 - `build/tests/forgetlsm_replay_driver tests/data/worked_example.jsonl /tmp/we-db --deterministic --outputs`: replay a trace by hand
+- `build/tests/forgetlsm_tests --gtest_filter='Eligibility*:Retention*:Holds*:T6*:T5Eligibility*:ErasureCheck*:RestartFloor*'`: the Prompt 6 tests
 - `make tsan`: ThreadSanitizer build (build-tsan/) + store/lock/concurrency/failpoint tests (~1 min of tests after the build).
 - `build/tests/forgetlsm_tests --gtest_filter='Concurrency*:StoreFailpoint*:PauseTest*:StoreT3*:LockManager*:LockOrder*'`: the Prompt 4 tests
 - `make t1-full`: full T1 differential profile in one go; `T1_SEEDS=1-3 make t1-full` runs one batch
