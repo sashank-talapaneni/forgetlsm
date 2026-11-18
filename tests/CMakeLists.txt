@@ -16,6 +16,7 @@ add_executable(forgetlsm_tests
   model_test.cpp
   opgen_test.cpp
   status_test.cpp
+  store_test.cpp
   value_codec_test.cpp
 )
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)

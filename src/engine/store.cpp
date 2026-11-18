@@ -215,10 +215,120 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
   return id;
 }
 
-Result<std::vector<std::uint64_t>> Store::correct(const std::string& /*external_id*/,
-                                                  std::uint64_t /*record_id*/, Day /*valid_from*/,
-                                                  Day /*valid_to*/, const std::string& /*payload*/) {
-  return Status::Error("correct: not implemented yet");
+Result<std::vector<std::uint64_t>> Store::correct(const std::string& external_id,
+                                                  std::uint64_t record_id, Day valid_from,
+                                                  Day valid_to, const std::string& payload) {
+  std::lock_guard<std::mutex> lock(write_mu_);  // TODO(Prompt 4): subject lock + commit mutex
+  const Day a = valid_from;
+  const Day e = valid_to;
+  const rocksdb::ReadOptions ro;  // writes are serialized by write_mu_
+  auto token_or = ResolveSubject(ro, external_id);
+  if (!token_or.ok()) return token_or.status();
+  const keys::Token token = token_or.value();
+  // Spec section 4 step 1: the erasure check (filled in by P3).
+  Status state = check_subject_state(external_id, token, Access::kWrite);
+  if (!state.ok()) return state;
+  auto stored_or = ReadRecord(ro, token, record_id);
+  if (!stored_or.ok()) return stored_or.status();
+  if (!(a < e)) return Status::InvalidInterval("valid_from must be before valid_to");
+  const std::vector<StoredVersion>& stored = stored_or.value();
+
+  // Step 2: the believed set B (tx_end open), walked by valid_start ascending (ADR-5).
+  std::vector<const StoredVersion*> believed;
+  for (const StoredVersion& sv : stored) {
+    if (sv.version.tx_end == kOpenTxEnd) believed.push_back(&sv);
+  }
+  std::sort(believed.begin(), believed.end(), [](const StoredVersion* x, const StoredVersion* y) {
+    return x->version.valid_start < y->version.valid_start ||
+           (x->version.valid_start == y->version.valid_start &&
+            x->version.version_id < y->version.version_id);
+  });
+  // Step 3 overlap test: b.valid_start < e and b.valid_end > a.
+  std::vector<const StoredVersion*> overlapping;
+  for (const StoredVersion* b : believed) {
+    if (b->version.valid_start < e && b->version.valid_end > a) overlapping.push_back(b);
+  }
+  // Versions this commit writes, known before T is drawn (ADR-5 items 3 and 5).
+  int needed = 1;
+  for (const StoredVersion* b : overlapping) {
+    if (b->version.valid_start < a) ++needed;
+    if (b->version.valid_end > e) ++needed;
+  }
+  if (needed > options_.max_versions_per_commit) {
+    return Status::TooManyVersions("commit needs " + std::to_string(needed) + " versions, limit " +
+                                   std::to_string(options_.max_versions_per_commit));
+  }
+
+  auto skey = keys::Encode(keys::SubjectKey{token});
+  if (!skey.ok()) return skey.status();
+  std::string sraw;
+  rocksdb::Status rs = db_->raw()->Get(ro, db_->subject_index(), skey.value(), &sraw);
+  if (!rs.ok()) return FromRocks(rs, "read S entry");
+  auto subject_or = values::DecodeSubjectValue(sraw);
+  if (!subject_or.ok()) return subject_or.status();
+  values::SubjectValue subject = std::move(subject_or).value();
+
+  const TxTime t = tx_->next();
+  rocksdb::WriteBatch batch;
+  std::vector<std::uint64_t> new_ids;
+  int ordinal = 0;
+  // Writes a new version [vs, ve) x [T, open) with a fresh version_id and seal (D7:
+  // remainders are re-sealed because the associated data contains the version_id).
+  auto write_new = [&](Day vs, Day ve, const std::string& plain,
+                       std::uint8_t policy_class) -> Status {
+    const std::uint64_t vid = MakeVersionId(t, ordinal++);
+    values::VersionValue v;
+    v.policy_class = policy_class;
+    v.valid_start = vs;
+    v.valid_end = ve;
+    v.tx_start = t;
+    v.tx_end = kOpenTxEnd;
+    auto sealed = codec_->Seal(token, record_id, vid, plain);
+    if (!sealed.ok()) return sealed.status();
+    v.sealed = std::move(sealed).value();
+    auto vkey = keys::Encode(keys::VersionKey{token, record_id, vid});
+    auto ixkey = keys::Encode(keys::SubjectVersionKey{token, record_id, vid});
+    if (!vkey.ok()) return vkey.status();
+    if (!ixkey.ok()) return ixkey.status();
+    batch.Put(db_->versions(), vkey.value(), values::Encode(v));
+    batch.Put(db_->subject_index(), ixkey.value(), "");  // step 5: V entry
+    new_ids.push_back(vid);
+    return Status::Ok();
+  };
+
+  for (const StoredVersion* b : overlapping) {
+    // (a) rewrite b with tx_end = T; its sealed payload is unchanged (the associated
+    // data has no tx_end, D7).
+    values::VersionValue closed = b->value;
+    closed.tx_end = t;
+    auto bkey = keys::Encode(keys::VersionKey{token, record_id, b->version.version_id});
+    if (!bkey.ok()) return bkey.status();
+    batch.Put(db_->versions(), bkey.value(), values::Encode(closed));
+    // (b) left remainder [b.valid_start, a) with b's payload.
+    if (b->version.valid_start < a) {
+      Status st = write_new(b->version.valid_start, a, b->version.payload, b->value.policy_class);
+      if (!st.ok()) return st;
+    }
+    // (c) right remainder [e, b.valid_end) with b's payload.
+    if (b->version.valid_end > e) {
+      Status st = write_new(e, b->version.valid_end, b->version.payload, b->value.policy_class);
+      if (!st.ok()) return st;
+    }
+  }
+  // Step 4: the new version [a, e). policy_class is the record's (every version of a
+  // record carries the same one).
+  Status st = write_new(a, e, payload, stored.front().value.policy_class);
+  if (!st.ok()) return st;
+
+  // Step 5: S counts.
+  subject.version_count += new_ids.size();
+  auto sval = values::Encode(subject);
+  if (!sval.ok()) return sval.status();
+  batch.Put(db_->subject_index(), skey.value(), sval.value());
+
+  rs = db_->raw()->Write(db_->ordinary_write(), &batch);
+  if (!rs.ok()) return FromRocks(rs, "correct write");
+  return new_ids;
 }
 
 // ------------------------------------------------------------------- reads ----
