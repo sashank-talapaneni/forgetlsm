@@ -4,6 +4,8 @@ add_library(forgetlsm_engine STATIC
   db.cpp
   keys.cpp
   invariants.cpp
+  failpoint.cpp
+  lock_manager.cpp
   model.cpp
   opgen.cpp
   status.cpp
@@ -16,3 +18,6 @@ target_compile_definitions(forgetlsm_engine PRIVATE FORGETLSM_VERSION="${PROJECT
 target_link_libraries(forgetlsm_engine
   PUBLIC RocksDB::rocksdb OpenSSL::Crypto Threads::Threads
   PRIVATE fl_warnings)
+if(FL_FAILPOINTS)
+  target_compile_definitions(forgetlsm_engine PUBLIC FL_FAILPOINTS=1)
+endif()

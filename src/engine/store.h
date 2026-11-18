@@ -6,15 +6,18 @@
 // Conventions as in the model: ADR-5 (ordinals, empty results, failed operations draw
 // no transaction time), ADR-6 (value bytes).
 //
-// Not yet: per-subject locks (Prompt 4), erasure and retention checks (P3), encryption
-// (Prompt 8, through PayloadCodec).
+// Concurrency (spec section 9, ADR-8, lock_manager.h): writes take the subject stripe
+// exclusive (insert first takes the external-ID stripe), then the commit mutex around
+// drawing T, building and writing the batch. Reads take the subject stripe shared and
+// read under a RocksDB snapshot taken while holding it. Failpoints: failpoint.h.
+//
+// Not yet: erasure and retention checks (P3), encryption (Prompt 8, through PayloadCodec).
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -25,6 +28,7 @@
 #include "engine/clock.h"
 #include "engine/db.h"
 #include "engine/keys.h"
+#include "engine/lock_manager.h"
 #include "engine/payload_codec.h"
 #include "engine/status.h"
 #include "engine/value_codec.h"
@@ -95,11 +99,17 @@ class Store {
     Version version;              // payload is plaintext
     values::VersionValue value;   // as stored (sealed payload)
   };
+  // correct() after the subject lock is held and the token confirmed (spec section 4).
+  Result<std::vector<std::uint64_t>> CorrectLocked(const std::string& external_id,
+                                                   const keys::Token& token,
+                                                   std::uint64_t record_id, Day valid_from,
+                                                   Day valid_to, const std::string& payload);
   // All versions of one record in version_id order; NOT_FOUND "unknown record" if none.
   Result<std::vector<StoredVersion>> ReadRecord(const rocksdb::ReadOptions& ro,
                                                 const keys::Token& token,
                                                 std::uint64_t record_id) const;
-  // Resolves the subject and reads the record under one snapshot.
+  // Resolves the subject, takes its stripe shared, then reads the record under one
+  // snapshot taken while holding the lock.
   Result<std::vector<Version>> ReadForQuery(const std::string& external_id,
                                             std::uint64_t record_id) const;
   Result<keys::Token> NewToken(const rocksdb::ReadOptions& ro) const;
@@ -110,9 +120,8 @@ class Store {
   StoreOptions options_;
   std::unique_ptr<Db> db_;
 
-  // TODO(Prompt 4, P2a): replace with per-subject locks and a commit mutex.
-  // The only lock in the store; every write takes it for its whole duration.
-  mutable std::mutex write_mu_;
+  // Every lock of the store (lock_manager.h has the lock order).
+  mutable LockManager locks_;
 };
 
 }  // namespace forgetlsm

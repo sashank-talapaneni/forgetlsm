@@ -5,6 +5,8 @@
 
 #include <algorithm>
 
+#include "engine/failpoint.h"
+
 namespace forgetlsm {
 
 namespace {
@@ -56,7 +58,9 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
 }
 
 Status Store::Close() {
-  std::lock_guard<std::mutex> lock(write_mu_);
+  // Callers must not close while operations are running; the commit mutex only makes
+  // sure no commit is in flight.
+  LockManager::CommitGuard commit(locks_);
   return db_ ? db_->Close() : Status::Ok();
 }
 
@@ -138,19 +142,27 @@ Result<keys::Token> Store::NewToken(const rocksdb::ReadOptions& ro) const {
 Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day valid_from,
                                            const std::string& payload, Day retention_until,
                                            std::uint8_t policy_class) {
-  std::lock_guard<std::mutex> lock(write_mu_);  // TODO(Prompt 4): subject lock + commit mutex
   if (external_id.empty() || external_id.size() > kMaxExternalIdBytes) {
     return Status::Error("external ID must be 1 to 64 bytes");
   }
   if (!(valid_from < kOpenValidEnd)) {
     return Status::InvalidInterval("valid_from must be before the open end");
   }
-  const rocksdb::ReadOptions ro;  // writes are serialized by write_mu_
+  // Lock order (lock_manager.h): external-ID stripe -> subject stripe -> commit mutex.
+  // The external-ID stripe makes "resolve or create the subject" atomic for this
+  // external ID, so concurrent first inserts create exactly one subject (ADR-8).
+  LockManager::ExternalGuard external_lock(locks_, external_id);
+  // Reads the latest state: every other writer of this subject is excluded by the locks.
+  const rocksdb::ReadOptions ro;
   auto token_or = ResolveSubject(ro, external_id);
   const bool new_subject = !token_or.ok();
   if (new_subject && token_or.status().code() != Code::kNotFound) return token_or.status();
   std::optional<keys::Token> existing;
-  if (!new_subject) existing = token_or.value();
+  std::optional<LockManager::SubjectGuard> subject_lock;
+  if (!new_subject) {
+    existing = token_or.value();
+    subject_lock.emplace(locks_, token_or.value(), LockManager::Mode::kExclusive);
+  }
   Status state = check_subject_state(external_id, existing, Access::kWrite);
   if (!state.ok()) return state;
 
@@ -160,6 +172,8 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
     auto t = NewToken(ro);
     if (!t.ok()) return t.status();
     token = t.value();
+    // Nobody can reach the new token before the commit; locked for uniformity.
+    subject_lock.emplace(locks_, token, LockManager::Mode::kExclusive);
   } else {
     token = token_or.value();
     auto skey = keys::Encode(keys::SubjectKey{token});
@@ -172,7 +186,11 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
     subject = std::move(sv).value();
   }
 
-  // One commit, one transaction time (D3); ordinal 0 so record_id = version_id.
+  FL_FAILPOINT("insert.before_build", 0);
+
+  // Commit mutex from drawing T to the end of the write: T order = commit order (D3).
+  // One commit, one transaction time; ordinal 0 so record_id = version_id.
+  LockManager::CommitGuard commit(locks_);
   const TxTime t = tx_->next();
   const std::uint64_t id = MakeVersionId(t, 0);
   if (new_subject) {
@@ -210,22 +228,42 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
   batch.Put(db_->policy_state(), rkey.value(),
             values::Encode(values::RetentionValue{retention_until, policy_class}));
   batch.Put(db_->subject_index(), skey.value(), sval.value());
+  FL_FAILPOINT("insert.after_build", t);
   rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
   if (!s.ok()) return FromRocks(s, "insert_record write");
+  FL_FAILPOINT("insert.after_write", t);
   return id;
 }
 
 Result<std::vector<std::uint64_t>> Store::correct(const std::string& external_id,
                                                   std::uint64_t record_id, Day valid_from,
                                                   Day valid_to, const std::string& payload) {
-  std::lock_guard<std::mutex> lock(write_mu_);  // TODO(Prompt 4): subject lock + commit mutex
+  // Spec section 4 step 1: take the subject's exclusive lock. The token is found first,
+  // then confirmed under the lock (the mapping could change in between once erasure
+  // deletes E entries, P3); on a change, try again.
+  const rocksdb::ReadOptions ro;
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    auto before = ResolveSubject(ro, external_id);
+    if (!before.ok()) return before.status();
+    LockManager::SubjectGuard subject_lock(locks_, before.value(), LockManager::Mode::kExclusive);
+    auto token = ResolveSubject(ro, external_id);
+    if (!token.ok()) return token.status();
+    if (token.value() == before.value()) {
+      return CorrectLocked(external_id, token.value(), record_id, valid_from, valid_to, payload);
+    }
+  }
+  return Status::Error("subject mapping changed during correct; retries exhausted");
+}
+
+Result<std::vector<std::uint64_t>> Store::CorrectLocked(const std::string& external_id,
+                                                        const keys::Token& token,
+                                                        std::uint64_t record_id, Day valid_from,
+                                                        Day valid_to, const std::string& payload) {
   const Day a = valid_from;
   const Day e = valid_to;
-  const rocksdb::ReadOptions ro;  // writes are serialized by write_mu_
-  auto token_or = ResolveSubject(ro, external_id);
-  if (!token_or.ok()) return token_or.status();
-  const keys::Token token = token_or.value();
-  // Spec section 4 step 1: the erasure check (filled in by P3).
+  // Latest state: other writers of this subject are excluded by the subject lock.
+  const rocksdb::ReadOptions ro;
+  // Spec section 4 step 1 (continued): the erasure check (filled in by P3).
   Status state = check_subject_state(external_id, token, Access::kWrite);
   if (!state.ok()) return state;
   auto stored_or = ReadRecord(ro, token, record_id);
@@ -268,6 +306,10 @@ Result<std::vector<std::uint64_t>> Store::correct(const std::string& external_id
   if (!subject_or.ok()) return subject_or.status();
   values::SubjectValue subject = std::move(subject_or).value();
 
+  FL_FAILPOINT("correct.before_build", 0);
+
+  // Commit mutex from drawing T to the end of the write: T order = commit order (D3).
+  LockManager::CommitGuard commit(locks_);
   const TxTime t = tx_->next();
   rocksdb::WriteBatch batch;
   std::vector<std::uint64_t> new_ids;
@@ -326,8 +368,10 @@ Result<std::vector<std::uint64_t>> Store::correct(const std::string& external_id
   if (!sval.ok()) return sval.status();
   batch.Put(db_->subject_index(), skey.value(), sval.value());
 
+  FL_FAILPOINT("correct.after_build", t);
   rs = db_->raw()->Write(db_->ordinary_write(), &batch);
   if (!rs.ok()) return FromRocks(rs, "correct write");
+  FL_FAILPOINT("correct.after_write", t);
   return new_ids;
 }
 
@@ -335,17 +379,26 @@ Result<std::vector<std::uint64_t>> Store::correct(const std::string& external_id
 
 Result<std::vector<Version>> Store::ReadForQuery(const std::string& external_id,
                                                  std::uint64_t record_id) const {
-  SnapshotGuard snap(db_->raw());
-  auto token = ResolveSubject(snap.ro(), external_id);
-  if (!token.ok()) return token.status();
-  Status state = check_subject_state(external_id, token.value(), Access::kRead);
-  if (!state.ok()) return state;
-  auto stored = ReadRecord(snap.ro(), token.value(), record_id);
-  if (!stored.ok()) return stored.status();
-  std::vector<Version> out;
-  out.reserve(stored.value().size());
-  for (auto& sv : std::move(stored).value()) out.push_back(std::move(sv.version));
-  return out;
+  // Spec section 9: take the subject stripe shared, then read under a snapshot taken
+  // while holding it. The token is found first and confirmed under the lock.
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    auto before = ResolveSubject(rocksdb::ReadOptions(), external_id);
+    if (!before.ok()) return before.status();
+    LockManager::SubjectGuard subject_lock(locks_, before.value(), LockManager::Mode::kShared);
+    SnapshotGuard snap(db_->raw());
+    auto token = ResolveSubject(snap.ro(), external_id);
+    if (!token.ok()) return token.status();
+    if (token.value() != before.value()) continue;
+    Status state = check_subject_state(external_id, token.value(), Access::kRead);
+    if (!state.ok()) return state;
+    auto stored = ReadRecord(snap.ro(), token.value(), record_id);
+    if (!stored.ok()) return stored.status();
+    std::vector<Version> out;
+    out.reserve(stored.value().size());
+    for (auto& sv : std::move(stored).value()) out.push_back(std::move(sv.version));
+    return out;
+  }
+  return Status::Error("subject mapping changed during read; retries exhausted");
 }
 
 Result<Version> Store::read_current(const std::string& external_id,

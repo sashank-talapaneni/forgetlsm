@@ -10,6 +10,21 @@ endif()
 
 option(FL_WERROR "Treat warnings as errors in ForgetLSM code" ON)
 option(FL_BUILD_TESTS "Build the GoogleTest suite" ON)
+# Failpoints (src/engine/failpoint.h): compiled in for tests, out of Release builds.
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  set(_fl_failpoints_default OFF)
+else()
+  set(_fl_failpoints_default ON)
+endif()
+option(FL_FAILPOINTS "Compile the named test failpoints into the engine" ${_fl_failpoints_default})
+# ThreadSanitizer build of our code and the tests (separate build dir: make tsan).
+# The pinned RocksDB library itself is not instrumented.
+option(FL_TSAN "Build with -fsanitize=thread" OFF)
+if(FL_TSAN)
+  add_compile_options(-fsanitize=thread -g)
+  add_link_options(-fsanitize=thread)
+endif()
+message(STATUS "ForgetLSM: FL_FAILPOINTS=${FL_FAILPOINTS} FL_TSAN=${FL_TSAN}")
 
 # ---- Pinned versions (third_party/VERSIONS) ---------------------------------
 file(STRINGS "${CMAKE_SOURCE_DIR}/third_party/VERSIONS" _fl_versions REGEX "^[A-Z0-9_]+=")

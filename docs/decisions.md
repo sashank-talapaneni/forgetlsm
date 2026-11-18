@@ -53,3 +53,14 @@ Decisions:
 Problem: docs/evaluation.md T1 defines the differential test as seeds 1-100 x 10,000 operations. On the development laptop one 3-seed batch takes about 6 minutes on 3 threads (the session's deliberate 3-CPU quota), and an earlier unthrottled run overheated the laptop and shut it down.
 Decision: T1 full profile reduced from seeds 1-100 to 1-60 by team decision; reason: laptop thermal constraints and 42+ seeds already passed with 0 failures; the fast profile still runs on every make test.
 This is a deviation from the Evaluation tab T1 definition (seeds 1-100); the team updates docs/evaluation.md itself. `make t1-full`, `scripts/t1_batches.sh` and the FullT1Profile test now default to and accept seeds 1-60 only. The fast profile (seeds 1-10 x 2,000 ops) is unchanged.
+
+## ADR-8 Locking details left open by spec section 9 (2026-11-19, answered by the team in the P2a session)
+Problem: Prompt 4 asked for lock-free reads, but spec section 9 says reads take the subject stripe shared (the read rule that erasure step 3 relies on). Spec section 9 also picks the stripe by hashing the token, which a first insert of a new external ID does not have yet, so two concurrent first inserts could each create a subject.
+Decisions:
+1. Reads follow spec section 9: take the subject stripe shared, then take the RocksDB snapshot and read under it. Readers never block each other; they wait only while a writer holds the same stripe.
+2. A second set of 1,024 std::mutex stripes, chosen by hashing the external ID. insert_record takes its stripe exclusive around "resolve or create the subject", so concurrent first inserts of one external ID create exactly one subject (one E and one S entry). Only insert takes it.
+3. Lock order: external-ID stripe -> subject stripe -> commit mutex. All locks are taken through LockManager guards (src/engine/lock_manager.h), which check the order at run time and abort on a violation.
+4. The commit mutex covers drawing T, building the WriteBatch (version ids contain T, payloads are sealed with them) and DB::Write. Validation and reads of the current state happen before it, under the subject lock.
+5. correct and the reads find the token, lock its stripe, then resolve the external ID again; if the mapping changed (possible once erasure deletes E entries) they retry, at most 8 times.
+6. Failpoints (src/engine/failpoint.h) are compiled in when the CMake option FL_FAILPOINTS is ON: default ON, OFF for CMAKE_BUILD_TYPE=Release. Measured benchmark runs (P9) use a build with FL_FAILPOINTS=OFF. Six points: insert/correct x before_build, after_build, after_write. An error at after_build uses up its T (a gap, allowed by D3).
+7. Test thread counts follow FL_JOBS, default 3 (Makefile, ci.sh and test helpers). The concurrency tests use max(2, FL_JOBS) threads, because one thread cannot test concurrency.
