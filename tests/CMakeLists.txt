@@ -11,6 +11,7 @@ include(GoogleTest)
 add_executable(forgetlsm_tests
   clock_test.cpp
   keys_test.cpp
+  model_test.cpp
   status_test.cpp
 )
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
