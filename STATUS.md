@@ -20,7 +20,7 @@ Phase: P0 Skeleton DONE (gate green 2026-11-18). Next: Prompt 2, P1a, the in-mem
 - Binaries are in build/src/cli/forgetlsm and build/src/bench/fl_bench.
 
 ## Open questions
-- OpenSSL package: VERSIONS records libssl-dev=3.0.13-0ubuntu3.15, but the machine now has 3.0.13-0ubuntu3.16 (an Ubuntu security update). The library version (3.0.13) matches and CMake checks only that. Should the recorded package revision stay as it is (rule 7) or be noted as 3.16?
+- (resolved) OpenSSL package revision: ADR-4, the pin is library 3.0.13; security revisions allowed, hold before P9.
 
 ## Commands
 - `make test`: build and run all tests
