@@ -27,3 +27,12 @@ Decisions:
 2. OPENSSL_PACKAGE is the package revision installed on P0 day, kept only as a record. Ubuntu security revisions of 3.0.13 (3.0.13-0ubuntuX.Y) are allowed.
 3. Every run records the exact installed libssl-dev/libssl3 revision in its environment manifest (spec §11).
 4. Before the measured runs in P9, run `sudo apt-mark hold libssl-dev libssl3` so the revision cannot change during the experiments. Release the hold after P10.
+
+## ADR-5 Reference-model details left open by spec sections 3 and 4 (2026-11-18, answered by the team in the P1a session)
+Problem: spec §3 and §4 fix the correction algorithm and the read modes, but not the version numbering inside one commit, empty results, list order, or two edge cases.
+Decisions:
+1. Ordinals. Versions get ordinals in the order spec §4 writes them: walk the believed set B by valid_start ascending; for each overlapping version b, first its left remainder, then its right remainder; the new version comes last. A closed version keeps its version_id (only tx_end changes). Insert writes one version with ordinal 0, so record_id = version_id = tx_start << 8. In the worked example the 9.2 left remainder is ordinal 0 and 9.5 is ordinal 1.
+2. Reads with no match. read_current and read_valid_at return NOT_FOUND when the record exists but no believed version contains the day. read_known_at, read_bitemporal and history return an empty list when nothing matches; NOT_FOUND only for an unknown subject, an unknown record, or a record of another subject. Every list is sorted by version_id ascending (RocksDB key order).
+3. TOO_MANY_VERSIONS. Believed versions are disjoint (I1), so one correction writes at most 3 versions (2 remainders + the new one), and the 255 limit cannot be reached through insert or correct. The check stays in the code. The reference model takes a test-only option max_versions_per_commit (default 255, range 1-255) so a test can reach the check with a lower limit; a second test confirms 3 is the real maximum.
+4. Empty insert interval. insert_record with valid_from = INT32_MAX returns INVALID_INTERVAL, writes nothing and creates no subject.
+5. Failed operations. An operation rejected with NOT_FOUND, INVALID_INTERVAL, TOO_MANY_VERSIONS or an invalid external ID draws no transaction time and changes nothing (the version count is known before T is drawn).
