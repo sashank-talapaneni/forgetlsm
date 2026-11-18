@@ -3,10 +3,10 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 
 ## Where Prompt 3 stopped (2026-11-18)
 - The earlier `make t1-full` run used all 22 hardware threads (the T1 pool ignored FL_JOBS), which is the likely cause of the overheating shutdown. Fixed in d5ce37b: T1 threads = FL_JOBS (default min(6, hw)); `T1_SEEDS=first-last` runs one part of the full profile; one progress line per seed. make test 133/133 with FL_JOBS=3 (fast profile 65 s on 3 threads).
-- The full T1 profile now runs in batches of 3 seeds through `scripts/t1_batches.sh` (FL_JOBS=3, nice -n 10, about 6 min per batch, about 3.3 h total). After each batch the script appends a line to "Full T1 progress" at the end of this file, commits and pushes. It resumes after the last PASSED line and stops at the first failure.
+- The full T1 profile runs in batches through `scripts/t1_batches.sh` under nice -n 10. Seeds 1-24 ran as 3-seed batches on 3 threads (about 6 min each, CPU package about 66 C). From seed 25 (2026-11-18 20:53): 6-seed batches on 6 threads (FL_JOBS=6, one per P-core). Before each batch the script pauses while the charger is unplugged (AC0 online = 0) or while the CPU package is above 90 C (resumes below 75 C). After each batch the script appends a line to "Full T1 progress" at the end of this file, commits and pushes. It resumes after the last PASSED line and stops at the first failure.
 
 ## Left of Prompt 3
-1. Run or resume the batches: `FL_JOBS=3 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &` (per-batch logs in /tmp/forgetlsm-t1/). Watch with `tail -f /tmp/t1-batches.log`.
+1. Run or resume the batches: `FL_JOBS=6 BATCH=6 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &` (per-batch logs in /tmp/forgetlsm-t1/). Watch with `tail -f /tmp/t1-batches.log`.
 2. When "Full T1 progress" covers seeds 1-100 with only PASSED lines: set Phase to "P1b DONE", commit `phase 1b: full T1 profile passed`, `git push`.
 3. Rerun the fresh-clone gate (the test file changed in d5ce37b): `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh`. Then print the Prompt 3 STATUS REPORT (CLAUDE.md format).
 
@@ -35,7 +35,7 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 - Inserts and corrections use WriteOptions.sync=false (protocol: ordinary writes); durable_write (sync=true) is ready for erasure state writes.
 - The TxTimeSource is owned by the caller and kept across a store reopen. After a real process restart the transaction-time floor must be restored (TODO P2b crash test / recovery).
 - A git remote exists (origin, GitHub); `git push` works.
-- Build/test parallelism is capped: FL_JOBS (default min(6, nproc)) is passed to the RocksDB build, make/ninja and `ctest -j`; `make t1-full` runs under `nice -n 10`. Reason: the laptop shuts down from heat at 22 threads. Never use bare `--parallel`/`$(nproc)`.
+- Build/test parallelism is capped: FL_JOBS (default min(6, nproc)) is passed to the RocksDB build, make/ninja and `ctest -j`; `make t1-full` runs under `nice -n 10`. Reason: the laptop shuts down from heat at 22 threads. The T1 test itself also obeys FL_JOBS (before d5ce37b it used all 22 threads). Never use bare `--parallel`/`$(nproc)`.
 - RocksDB's CMake uses ccache automatically when it is installed; that is why a fresh-clone RocksDB build can take seconds.
 
 ## Open questions
@@ -44,7 +44,7 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 ## Commands
 - `make test`: everything except the full T1 profile (~15 s with 6 jobs). `FL_JOBS=N` changes the job count everywhere.
 - `make t1-full`: full T1 differential profile in one go; `T1_SEEDS=1-3 make t1-full` runs one batch
-- `FL_JOBS=3 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &`: full T1 in resumable 3-seed batches, commit+push after each
+- `FL_JOBS=6 BATCH=6 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &`: full T1 in resumable 6-seed batches, commit+push after each; pauses when unplugged or CPU > 90 C (HOT_C/COOL_C override). 3-thread log of seeds 4-24: /tmp/t1-batches-3threads.log
 - `build/tests/forgetlsm_tests --gtest_filter='StoreTest.T2*'`: T2 table read back from RocksDB
 - `build/tests/forgetlsm_tests --gtest_filter='Db.DescribesPinnedOptions'`: prints the pinned RocksDB options
 - `build/tests/forgetlsm_tests --gtest_filter='Differential.*'`: fast T1 profile
