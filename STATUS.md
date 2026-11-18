@@ -66,3 +66,4 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 - seeds 37-39: PASSED in 358 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 37-39 x 10000 ops, 0 seeds failed; 300 checks, 48725377 compared queries, 67 reopens, 51622 versions at the end; 358.0 s on 3 threads
 - seeds 40-42: PASSED in 394 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 40-42 x 10000 ops, 0 seeds failed; 300 checks, 49078506 compared queries, 70 reopens, 51805 versions at the end; 393.3 s on 3 threads
 - seeds 43-45: PASSED in 363 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 43-45 x 10000 ops, 0 seeds failed; 300 checks, 48773230 compared queries, 70 reopens, 51477 versions at the end; 363.1 s on 3 threads
+- seeds 46-48: PASSED in 374 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 46-48 x 10000 ops, 0 seeds failed; 300 checks, 49043361 compared queries, 76 reopens, 51799 versions at the end; 374.2 s on 3 threads
