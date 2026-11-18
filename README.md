@@ -30,14 +30,16 @@ FL_JOBS=2 make test     # gentler
 FL_JOBS=12 scripts/ci.sh  # faster on a well-cooled machine
 ```
 
-`make test`, `make t1-full` and `make tsan` run under `nice -n 10`.
+`make test`, `make t1-full`, `make t4-full` and `make tsan` run under `nice -n 10`.
 
 ## Everyday commands
 
 | Command | What it does |
 |---|---|
-| `make test` | Build (incremental) and run every test except the long T1 profile |
+| `make test` | Build (incremental) and run every test except the long T1 and T4 profiles (it runs T4's 20-run short profile) |
 | `make t1-full` | Full T1 differential profile (seeds 1-60 x 10,000 ops; reduced from 1-100, see ADR-7), under `nice -n 10`; `T1_SEEDS=1-10 make t1-full` runs one batch |
+| `make t4-full` | Full T4 crash test (200 SIGKILL runs, one child process at a time), under `nice -n 10`; `T4_RUNS=1-20 make t4-full` runs a part; `scripts/t4_batches.sh` runs it in resumable batches |
+| `build/tests/forgetlsm_replay_driver TRACE NEW_DB_DIR [--deterministic] [--csv FILE] [--outputs]` | Replay a JSON-lines trace (docs/trace-schema.md) against a fresh store; e.g. `tests/data/worked_example.jsonl` |
 | `make tsan` | ThreadSanitizer build in `build-tsan/` and run of the store, lock, concurrency and failpoint tests |
 | `make ci` | Same as `scripts/ci.sh` |
 | `make demo` | The ten-step demo (phase P7; not implemented yet) |

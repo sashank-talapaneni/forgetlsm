@@ -1,5 +1,21 @@
 # STATUS
-Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Prompt 4 complete. Next: Prompt 5 (P2b: SIGKILL crash test T4, trace replayer, T15). Wait for the user before starting it.
+Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, trace replayer, T15), Prompt 5 complete. GATE 1 PASSED. Next: Prompt 6 (P3: policy + erasure front half). Wait for the user before starting it.
+
+## Gate 1 (2026-11-19)
+- T1 differential, seeds 1-60 x 10,000 ops (ADR-7): PASSED (Prompt 3; "Full T1 progress" below).
+- T2 worked example on the store: PASSED (StoreTest.T2*, Replayer.WorkedExampleTraceReproducesSpecSection4).
+- T3 invariants: PASSED on the model (50 seeds x 2,000 ops) and on the store (StoreT3, 6 seeds x 1,500 ops, I1-I4 after every op).
+- T4 atomic commit: PASSED, all 200 SIGKILL runs (scripts/t4_batches.sh, 10 batches of 20, about 2 s each; "Full T4 progress" below). The 20-run short profile runs in `make test`.
+- T15 determinism: PASSED (T15.SameTraceSameSeedReplaysIdentically: 1,872-line trace replayed twice, every output and the final state identical).
+- make test 171/171; fresh-clone ci.sh: see the last line of this section.
+
+## How Prompt 5 ended (2026-11-19)
+- ADR-9 (team answers): floor restored by a scan on open; T15 in a deterministic replay mode; own JSON parser; payload filler/canary fixed now.
+- Transaction-time floor: Store::Open calls ScanMaxTxTime() (versions tx_start / finite tx_end, S created_tx) and TxTimeSource::raise_floor(). tests/restart_floor_test.cpp (EXTEND it in every later phase with each new commit type). The P2b TODO is gone.
+- T4: tests/crash_child.cpp (child: generated ops, acks via write(2)), tests/crash_test.cpp (parent: kill by timer 0-45 ms or by self-SIGKILL at the N-th hit of one of the six commit failpoints; reopen = real restart; I1-I4; store must equal the model after exactly the acked ops or one more; post-restart T above the stored max). Seed = run number; a failure prints `T4_RUNS=r-r` to reproduce. 200/200: all killed (58 by timer, 142 by failpoint); in-flight op present in 58, absent in 142.
+- Deliberate-failure check (done, restored): S counts written in a second DB::Write after the first -> 3 of 20 runs failed ("I4: version_count 314 but 317 versions stored"), including one timer kill.
+- Replayer: src/bench/replayer.{h,cpp} (library forgetlsm_replay): strict trace parser (every docs/trace-schema.md rule, "trace line N: reason"; ops of later phases rejected as "not implemented yet"), payloads per ADR-9 item 4, phases in order with a barrier, per-thread closed loop or deterministic mode, steady_clock latency per op, WriteLatencyCsv. src/engine/json.{h,cpp}. tests/trace_gen.h (seeded test trace generator), tests/data/worked_example.jsonl, tests/replay_driver.cpp (forgetlsm_replay_driver).
+- TSan: make tsan clean again (22 tests incl. multi-threaded replay); the TSan build itself now runs under setarch -R (gtest discovery runs the binary at build time).
 
 ## How Prompt 4 ended (2026-11-19)
 - Store::write_mu_ replaced by LockManager (src/engine/lock_manager.{h,cpp}): 1,024 subject stripes (shared_mutex, by token), 1,024 external-ID stripes (mutex, by external ID, insert only), one commit mutex around draw T + build batch + Write. Lock order external-ID -> subject -> commit, checked at run time (abort on violation). Reads take the subject stripe shared and read under a snapshot taken while holding it (spec section 9; the team chose the spec over the prompt's "lock-free reads"). ADR-8.
@@ -23,12 +39,13 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
   - T1 fast profile in `make test`: seeds 1-10 x 2,000 ops, ~13 s. Full profile `make t1-full`: seeds 1-60 x 10,000 ops (reduced from 1-100, ADR-7): all 60 passed.
   - Deliberate-failure check: a store that skips the tx_end rewrite, and one with a wrong left-remainder end, both failed all 10 fast seeds at op 4. Restored afterwards.
   - Prompt 3 end: full T1 reduced to seeds 1-60 by team decision (ADR-7; deviates from docs/evaluation.md T1, which the team updates itself); all 60 passed; fresh-clone gate passed on 53a3fbf.
+- P2b (Prompt 5): see "How Prompt 5 ended" above. Files: src/engine/json.{h,cpp}, src/bench/replayer.{h,cpp}, store.{h,cpp} (ScanMaxTxTime), clock.{h,cpp} (raise_floor), tests/{crash_child,crash_test,replayer_test,restart_floor_test,json_test,replay_driver}.cpp, tests/{crash_ops,trace_gen}.h, tests/data/worked_example.jsonl, scripts/t4_batches.sh.
 - P2a (Prompt 4): see "How Prompt 4 ended" above. Files: src/engine/lock_manager.{h,cpp}, src/engine/failpoint.{h,cpp}, store.{h,cpp} (CorrectLocked, locks, failpoints), tests/{store_t3,concurrency,failpoint,lock_manager}_test.cpp, tests/state_text.h, tests/test_util.h (FlJobs), tests/tsan.supp.
 
-## After Prompt 4: next 3 steps (Prompt 5, P2b; wait for the user first)
-1. SIGKILL crash test T4 (200 runs, kill at random points during corrections, reopen, I1-I4, all-or-nothing), using the failpoints (pause/callback) to pick kill points.
-2. Restore the transaction-time floor after a real restart (TODO noted under Decisions).
-3. Trace replayer (ADR-3, docs/trace-schema.md) and T15 determinism; then Gate 1 (T1, T2, T3, T4, T15).
+## After Prompt 5: next 3 steps (Prompt 6, P3; wait for the user first)
+1. Failing tests T5, T6, T16 (policy/erasure front half); the X/Q entries and check_subject_state() in every read and write path.
+2. Eligibility engine (retention, SUBJECT/RECORD holds), postponement with reasons and recheck_day, request persistence, erasure steps 1-3.
+3. Extend tests/restart_floor_test.cpp and ScanMaxTxTime() with every new commit type (H hold_id, Q request_id/timestamps, X), and the replayer with set_retention, place_hold, release_hold, request_erasure, cancel_erasure, erasure_status.
 
 ## Decisions made (not in spec)
 - ADR-2 key bytes, ADR-3 trace args, ADR-4 OpenSSL pin, ADR-5 model details, ADR-6 value bytes / shared 64 MiB block cache / level_compaction_dynamic_level_bytes=false / T1 query set, ADR-7 T1 full profile = seeds 1-60.
@@ -38,6 +55,8 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 - The TxTimeSource is owned by the caller and kept across a store reopen. Store::Open raises it above every stored transaction time (ADR-9 item 1, Prompt 5), so a real restart keeps D3.
 - A git remote exists (origin, GitHub); `git push` works.
 - ADR-8 locking: reads shared on the subject stripe (spec section 9), external-ID stripes for first inserts, lock order external-ID -> subject -> commit, commit mutex covers T + build + Write, token re-resolved under the lock (retry <= 8), failpoints ON except Release builds, test threads = FL_JOBS (default 3), concurrency tests max(2, FL_JOBS).
+- ADR-9: restart floor by scan (no new key), T15 deterministic mode, own JSON parser, payload filler and canary fixed (src/bench/replayer.cpp BuildPayload).
+- The trace schema lists `canary` only for insert_record; the replayer follows it strictly (correct rejects `canary`). Spec section 11 says test subjects carry the canary in every payload: P6b must decide how corrections of canary subjects get it (open point, not blocking).
 - TSan runs with tests/tsan.supp (two RocksDB-internal write sites) because the pinned RocksDB is not instrumented.
 - Build/test parallelism is capped: FL_JOBS (default 3 since Prompt 4; before that min(6, nproc)) is passed to the RocksDB build, make/ninja and `ctest -j`; `make t1-full` runs under `nice -n 10`. Reason: the laptop shuts down from heat at 22 threads. The T1 test itself also obeys FL_JOBS (before d5ce37b it used all 22 threads). Never use bare `--parallel`/`$(nproc)`. The session's 3-CPU quota is deliberate (user's choice): use FL_JOBS=3 for long runs.
 - RocksDB's CMake uses ccache automatically when it is installed; that is why a fresh-clone RocksDB build can take seconds.
@@ -47,6 +66,9 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 
 ## Commands
 - `make test`: everything except the full T1 profile (~80 s with 3 jobs, under nice -n 10). `FL_JOBS=N` changes the job count everywhere.
+- `make t4-full` / `T4_RUNS=1-20 make t4-full`: full T4 crash profile; `FL_JOBS=3 BATCH=20 scripts/t4_batches.sh > /tmp/t4-batches.log 2>&1` runs it in resumable batches (MAX_BATCHES=N to stop early).
+- `build/tests/forgetlsm_tests --gtest_filter='CrashT4*:T15*:Replayer*:RestartFloor*:Json*'`: the Prompt 5 tests
+- `build/tests/forgetlsm_replay_driver tests/data/worked_example.jsonl /tmp/we-db --deterministic --outputs`: replay a trace by hand
 - `make tsan`: ThreadSanitizer build (build-tsan/) + store/lock/concurrency/failpoint tests (~1 min of tests after the build).
 - `build/tests/forgetlsm_tests --gtest_filter='Concurrency*:StoreFailpoint*:PauseTest*:StoreT3*:LockManager*:LockOrder*'`: the Prompt 4 tests
 - `make t1-full`: full T1 differential profile in one go; `T1_SEEDS=1-3 make t1-full` runs one batch
