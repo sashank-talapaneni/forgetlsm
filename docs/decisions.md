@@ -36,3 +36,15 @@ Decisions:
 3. TOO_MANY_VERSIONS. Believed versions are disjoint (I1), so one correction writes at most 3 versions (2 remainders + the new one), and the 255 limit cannot be reached through insert or correct. The check stays in the code. The reference model takes a test-only option max_versions_per_commit (default 255, range 1-255) so a test can reach the check with a lower limit; a second test confirms 3 is the real maximum.
 4. Empty insert interval. insert_record with valid_from = INT32_MAX returns INVALID_INTERVAL, writes nothing and creates no subject.
 5. Failed operations. An operation rejected with NOT_FOUND, INVALID_INTERVAL, TOO_MANY_VERSIONS or an invalid external ID draws no transaction time and changes nothing (the version count is known before T is drawn).
+
+## ADR-6 Value bytes, two RocksDB options, T1 query set (2026-11-18, answered by the team in the P1b session)
+Problem: spec §2 lists the value fields but not how variable-length fields are delimited or how wide the counts are; the Evaluation measurement protocol does not say whether the block cache is shared, and RocksDB v10.6.2 changed a level-sizing default; T1's "every v and k" read as a cross product is too slow to run.
+Decisions:
+1. Values hold the fields in spec §2 order, integers little-endian, with no length bytes. Variable-length parts get their length from the value size.
+   - versions: enc u8, policy_class u8, valid_start i32, valid_end i32, tx_start i64, tx_end i64, nonce 12 bytes, ciphertext (size - 54 bytes), tag 16 bytes.
+   - S: external_id (size - 24 bytes, must be 1-64), created_tx i64, record_count u64, version_count u64.
+   - R: retention_until i32, policy_class u8 (5 bytes). V: empty.
+   Decoders reject wrong sizes, enc other than 0 or 1, and (for S) an external_id outside 1-64 bytes.
+2. Block cache: one LRU cache of 64 MiB shared by all four column families.
+3. level_compaction_dynamic_level_bytes = false (pinned with the other options), so L1 = 16 MiB and L2 = 160 MiB and the default dataset spans L0-L2 as the protocol expects.
+4. T1 query set, every 100 operations and for every record: history; read_current; read_valid_at at every distinct v in {start - 1, start, end - 1, end} of the record's valid intervals; read_known_at at every distinct k in the same set of its transaction intervals; read_bitemporal at each version's own 4 v points x 4 k points. Seeds run in parallel threads, each with its own database directory.
