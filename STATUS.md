@@ -1,12 +1,13 @@
 # STATUS
-Phase: P1b DONE (RocksDB store), Prompt 3 complete. Next: Prompt 4 (P2a, concurrency).
+Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Prompt 4 complete. Next: Prompt 5 (P2b: SIGKILL crash test T4, trace replayer, T15). Wait for the user before starting it.
 
-## How Prompt 3 ended (2026-11-19)
-- Full T1 profile REDUCED from seeds 1-100 to seeds 1-60 by team decision (docs/decisions.md ADR-7): laptop thermal constraints, and 42+ seeds had already passed with 0 failures. This deviates from docs/evaluation.md T1 (seeds 1-100); the team updates that doc itself.
-- Seeds 1-60 x 10,000 ops all PASSED, 0 failures (20 batches, see "Full T1 progress" at the end). The batch runner was paused after batch 58-60 had been committed and pushed (00e60c0) and then stopped; no batch was cut short.
-- Makefile, scripts/t1_batches.sh, the FullT1Profile test (default and allowed range), tests/CMakeLists.txt and README now say 1-60. The fast profile in `make test` (seeds 1-10 x 2,000 ops) is unchanged.
-- Fresh-clone gate rerun 2026-11-19 on 53a3fbf: `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` -> PASS, 133/133 tests.
-- Earlier history: the first `make t1-full` used all 22 hardware threads and overheated the laptop; fixed in d5ce37b (T1 threads = FL_JOBS). Batches ran under nice -n 10 on 3 threads (the session's 3-CPU cgroup quota is deliberate; do not change it); 6-thread batches (seeds 25-36) gave no speedup.
+## How Prompt 4 ended (2026-11-19)
+- Store::write_mu_ replaced by LockManager (src/engine/lock_manager.{h,cpp}): 1,024 subject stripes (shared_mutex, by token), 1,024 external-ID stripes (mutex, by external ID, insert only), one commit mutex around draw T + build batch + Write. Lock order external-ID -> subject -> commit, checked at run time (abort on violation). Reads take the subject stripe shared and read under a snapshot taken while holding it (spec section 9; the team chose the spec over the prompt's "lock-free reads"). ADR-8.
+- Failpoints (src/engine/failpoint.{h,cpp}): CMake option FL_FAILPOINTS (ON by default, OFF for CMAKE_BUILD_TYPE=Release); actions error / throw / pause / callback; six points insert|correct x before_build|after_build|after_write, documented in failpoint.h.
+- New tests: store_t3_test (T3 on the store, 6 seeds x 1,500 ops, I1-I4 after every op), concurrency_test (different subjects, one subject, shared subjects, concurrent first inserts of one external ID; checked against a sequential model replay in commit order, T increasing in commit order, I1-I4), failpoint_test (framework; in-process T4: before_build/after_build leave nothing, after_write leaves the commit entirely present, exceptions release locks; pauses show which locks are held), lock_manager_test (stripes, lock-order death tests). make test: 154/154.
+- Deliberate-failure checks (done, then restored): no subject lock in correct -> same-subject and shared-subject tests fail (overlapping believed versions in reads, replay differs), 3/3 runs; T drawn outside the commit mutex -> "transaction times not increasing in commit order", 3/3; no external-ID stripe -> concurrent first inserts give record_count 1 instead of 3, 3/3.
+- ThreadSanitizer: `make tsan` (build-tsan/, our code + gtest instrumented; pinned RocksDB is not). 33 tests, 0 reports, with two suppressions for RocksDB-internal write sites (tests/tsan.supp explains; matched 131 + 1 times). Before suppressing, all 15 reports were writes by RocksDB to its own memory (memtable arena, SST index reader).
+- FL_JOBS default is now 3 everywhere (Makefile, ci.sh, fetch_rocksdb.sh, test threads); `make test` runs under nice -n 10.
 
 ## Done
 - P0: pins, CMake, keys, Status/Result, Makefile, ci.sh, README, trace schema.
@@ -14,17 +15,19 @@ Phase: P1b DONE (RocksDB store), Prompt 3 complete. Next: Prompt 4 (P2a, concurr
 - P1b:
   - src/engine/db.{h,cpp}: Db wrapper, four CFs (+ unused default), pinned_options() (one function, a comment per option), DescribePinnedOptions(), Statistics() ticker map, reopen.
   - src/engine/value_codec.{h,cpp}: versions/S/R values (ADR-6). src/engine/payload_codec.h: PayloadCodec + PlaintextCodec (Prompt 8 adds AES-GCM).
-  - src/engine/store.{h,cpp}: Store::insert_record, correct (spec §4 in one WriteBatch), read_current/valid_at/known_at/bitemporal/history under a snapshot, DumpAll. One global write mutex (TODO Prompt 4). check_subject_state() returns OK; it is called in every read and write (P3 fills it in).
+  - src/engine/store.{h,cpp}: Store::insert_record, correct (spec §4 in one WriteBatch), read_current/valid_at/known_at/bitemporal/history under a snapshot, DumpAll. (Prompt 4 replaced the global write mutex with LockManager.) check_subject_state() returns OK; it is called in every read and write (P3 fills it in).
   - src/engine/bitemporal.h: Version type shared by the model and the store.
   - StoreInvariantChecker (invariants.h): I1-I4 on what the store holds, read back.
   - Tests: db_test, value_codec_test, store_test (T2 read back from RocksDB, 10 shapes and the error cases vs the model, reopen, counts, every key/value decodes, checker tamper test), differential_test (T1).
   - T1 fast profile in `make test`: seeds 1-10 x 2,000 ops, ~13 s. Full profile `make t1-full`: seeds 1-60 x 10,000 ops (reduced from 1-100, ADR-7): all 60 passed.
   - Deliberate-failure check: a store that skips the tx_end rewrite, and one with a wrong left-remainder end, both failed all 10 fast seeds at op 4. Restored afterwards.
+  - Prompt 3 end: full T1 reduced to seeds 1-60 by team decision (ADR-7; deviates from docs/evaluation.md T1, which the team updates itself); all 60 passed; fresh-clone gate passed on 53a3fbf.
+- P2a (Prompt 4): see "How Prompt 4 ended" above. Files: src/engine/lock_manager.{h,cpp}, src/engine/failpoint.{h,cpp}, store.{h,cpp} (CorrectLocked, locks, failpoints), tests/{store_t3,concurrency,failpoint,lock_manager}_test.cpp, tests/state_text.h, tests/test_util.h (FlJobs), tests/tsan.supp.
 
-## After Prompt 3: next 3 steps (Prompt 4, P2a)
-1. Failing tests T3/T4 for concurrency (spec concurrency section).
-2. Replace Store::write_mu_ with per-subject locks + a commit mutex; subject registry.
-3. Failpoints framework for the later crash tests.
+## After Prompt 4: next 3 steps (Prompt 5, P2b; wait for the user first)
+1. SIGKILL crash test T4 (200 runs, kill at random points during corrections, reopen, I1-I4, all-or-nothing), using the failpoints (pause/callback) to pick kill points.
+2. Restore the transaction-time floor after a real restart (TODO noted under Decisions).
+3. Trace replayer (ADR-3, docs/trace-schema.md) and T15 determinism; then Gate 1 (T1, T2, T3, T4, T15).
 
 ## Decisions made (not in spec)
 - ADR-2 key bytes, ADR-3 trace args, ADR-4 OpenSSL pin, ADR-5 model details, ADR-6 value bytes / shared 64 MiB block cache / level_compaction_dynamic_level_bytes=false / T1 query set, ADR-7 T1 full profile = seeds 1-60.
@@ -33,14 +36,18 @@ Phase: P1b DONE (RocksDB store), Prompt 3 complete. Next: Prompt 4 (P2a, concurr
 - Inserts and corrections use WriteOptions.sync=false (protocol: ordinary writes); durable_write (sync=true) is ready for erasure state writes.
 - The TxTimeSource is owned by the caller and kept across a store reopen. After a real process restart the transaction-time floor must be restored (TODO P2b crash test / recovery).
 - A git remote exists (origin, GitHub); `git push` works.
-- Build/test parallelism is capped: FL_JOBS (default min(6, nproc)) is passed to the RocksDB build, make/ninja and `ctest -j`; `make t1-full` runs under `nice -n 10`. Reason: the laptop shuts down from heat at 22 threads. The T1 test itself also obeys FL_JOBS (before d5ce37b it used all 22 threads). Never use bare `--parallel`/`$(nproc)`. The session's 3-CPU quota is deliberate (user's choice): use FL_JOBS=3 for long runs.
+- ADR-8 locking: reads shared on the subject stripe (spec section 9), external-ID stripes for first inserts, lock order external-ID -> subject -> commit, commit mutex covers T + build + Write, token re-resolved under the lock (retry <= 8), failpoints ON except Release builds, test threads = FL_JOBS (default 3), concurrency tests max(2, FL_JOBS).
+- TSan runs with tests/tsan.supp (two RocksDB-internal write sites) because the pinned RocksDB is not instrumented.
+- Build/test parallelism is capped: FL_JOBS (default 3 since Prompt 4; before that min(6, nproc)) is passed to the RocksDB build, make/ninja and `ctest -j`; `make t1-full` runs under `nice -n 10`. Reason: the laptop shuts down from heat at 22 threads. The T1 test itself also obeys FL_JOBS (before d5ce37b it used all 22 threads). Never use bare `--parallel`/`$(nproc)`. The session's 3-CPU quota is deliberate (user's choice): use FL_JOBS=3 for long runs.
 - RocksDB's CMake uses ccache automatically when it is installed; that is why a fresh-clone RocksDB build can take seconds.
 
 ## Open questions
 - None.
 
 ## Commands
-- `make test`: everything except the full T1 profile (~15 s with 6 jobs). `FL_JOBS=N` changes the job count everywhere.
+- `make test`: everything except the full T1 profile (~80 s with 3 jobs, under nice -n 10). `FL_JOBS=N` changes the job count everywhere.
+- `make tsan`: ThreadSanitizer build (build-tsan/) + store/lock/concurrency/failpoint tests (~1 min of tests after the build).
+- `build/tests/forgetlsm_tests --gtest_filter='Concurrency*:StoreFailpoint*:PauseTest*:StoreT3*:LockManager*:LockOrder*'`: the Prompt 4 tests
 - `make t1-full`: full T1 differential profile in one go; `T1_SEEDS=1-3 make t1-full` runs one batch
 - `FL_JOBS=3 BATCH=3 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &`: full T1 (seeds 1-60) in resumable 3-seed batches, commit+push after each; pauses when unplugged or CPU > 90 C (HOT_C/COOL_C override). old logs: /tmp/t1-batches-3threads.log (seeds 4-24), /tmp/t1-batches-6threads.log (25-36)
 - `build/tests/forgetlsm_tests --gtest_filter='StoreTest.T2*'`: T2 table read back from RocksDB

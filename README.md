@@ -20,16 +20,17 @@ CMake needs network access the first time it fetches GoogleTest.
 
 ### Parallel jobs (`FL_JOBS`)
 
-Builds and tests use at most 6 parallel jobs by default (fewer if the machine has fewer threads), because
-building on all cores overheats the development laptop. `FL_JOBS` overrides this everywhere: the RocksDB
-build in `scripts/fetch_rocksdb.sh`, the make/ninja build and the `ctest -j` run in `scripts/ci.sh` and the Makefile.
+Builds and tests use 3 parallel jobs by default, because building on all cores overheats the development
+laptop. `FL_JOBS` overrides this everywhere: the RocksDB build in `scripts/fetch_rocksdb.sh`, the make/ninja
+build and the `ctest -j` run in `scripts/ci.sh` and the Makefile, and the worker threads inside the tests
+(T1, T3 on the store, the concurrency tests, which use at least 2).
 
 ```bash
-FL_JOBS=4 make test     # gentler
+FL_JOBS=2 make test     # gentler
 FL_JOBS=12 scripts/ci.sh  # faster on a well-cooled machine
 ```
 
-`make t1-full` (the long T1 profile) runs under `nice -n 10`.
+`make test`, `make t1-full` and `make tsan` run under `nice -n 10`.
 
 ## Everyday commands
 
@@ -37,9 +38,10 @@ FL_JOBS=12 scripts/ci.sh  # faster on a well-cooled machine
 |---|---|
 | `make test` | Build (incremental) and run every test except the long T1 profile |
 | `make t1-full` | Full T1 differential profile (seeds 1-60 x 10,000 ops; reduced from 1-100, see ADR-7), under `nice -n 10`; `T1_SEEDS=1-10 make t1-full` runs one batch |
+| `make tsan` | ThreadSanitizer build in `build-tsan/` and run of the store, lock, concurrency and failpoint tests |
 | `make ci` | Same as `scripts/ci.sh` |
 | `make demo` | The ten-step demo (phase P7; not implemented yet) |
-| `make clean` | Remove `build/` |
+| `make clean` | Remove `build/` and `build-tsan/` |
 | `make distclean` | Also remove the RocksDB checkout and build |
 
 The binaries are `build/src/cli/forgetlsm` (CLI) and `build/src/bench/fl_bench` (benchmark driver).
