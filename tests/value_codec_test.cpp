@@ -152,5 +152,46 @@ TEST(PlaintextCodec, RefusesEncryptedValues) {
   EXPECT_FALSE(codec.Open(keys::Token{}, 1, 2, s).ok());
 }
 
+// ---- H and X values (ADR-10 item 2) ----
+
+TEST(ValueCodec, HoldValueRoundTripAndBytes) {
+  using forgetlsm::kOpenTxEnd;
+  HoldValue h{HoldScope::kRecord, 0x0102030405060708ULL, 1804636800000000, kOpenTxEnd};
+  const std::string b = Encode(h);
+  ASSERT_EQ(b.size(), 25u);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[0]), 1);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[1]), 0x08);  // little-endian record_id
+  auto d = DecodeHoldValue(b);
+  ASSERT_TRUE(d.ok());
+  EXPECT_EQ(d.value(), h);
+  EXPECT_TRUE(d.value().active());
+  HoldValue released = h;
+  released.released_at = 1804636800000001;
+  EXPECT_FALSE(DecodeHoldValue(Encode(released)).value().active());
+  EXPECT_FALSE(DecodeHoldValue(b.substr(0, 24)).ok());
+  EXPECT_FALSE(DecodeHoldValue(b + "x").ok());
+  std::string bad = b;
+  bad[0] = 2;
+  EXPECT_FALSE(DecodeHoldValue(bad).ok());
+}
+
+TEST(ValueCodec, BlockedValueRoundTripAndBytes) {
+  BlockedValue x{1804636800000005, RequestState::kAccessBlocked};
+  const std::string b = Encode(x);
+  ASSERT_EQ(b.size(), 9u);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[8]), 4);
+  auto d = DecodeBlockedValue(b);
+  ASSERT_TRUE(d.ok());
+  EXPECT_EQ(d.value(), x);
+  for (int state : {0, 8, 255}) {
+    std::string bad = b;
+    bad[8] = static_cast<char>(state);
+    EXPECT_FALSE(DecodeBlockedValue(bad).ok()) << state;
+  }
+  EXPECT_FALSE(DecodeBlockedValue(b.substr(0, 8)).ok());
+  EXPECT_STREQ(RequestStateName(RequestState::kCompleted), "COMPLETED");
+  EXPECT_STREQ(HoldScopeName(HoldScope::kSubject), "SUBJECT");
+}
+
 }  // namespace
 }  // namespace forgetlsm::values

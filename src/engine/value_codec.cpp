@@ -103,4 +103,67 @@ Result<RetentionValue> DecodeRetentionValue(std::string_view b) {
   return r;
 }
 
+const char* HoldScopeName(HoldScope s) {
+  switch (s) {
+    case HoldScope::kSubject: return "SUBJECT";
+    case HoldScope::kRecord: return "RECORD";
+  }
+  return "?";
+}
+
+const char* RequestStateName(RequestState s) {
+  switch (s) {
+    case RequestState::kRequested: return "REQUESTED";
+    case RequestState::kPostponed: return "POSTPONED";
+    case RequestState::kAuthorized: return "AUTHORIZED";
+    case RequestState::kAccessBlocked: return "ACCESS_BLOCKED";
+    case RequestState::kKeyRemoved: return "KEY_REMOVED";
+    case RequestState::kCleanupPending: return "CLEANUP_PENDING";
+    case RequestState::kCompleted: return "COMPLETED";
+  }
+  return "?";
+}
+
+std::string Encode(const HoldValue& h) {
+  std::string out;
+  out.push_back(static_cast<char>(h.scope));
+  PutLE<std::uint64_t>(&out, h.record_id);
+  PutLE<std::int64_t>(&out, h.placed_at);
+  PutLE<std::int64_t>(&out, h.released_at);
+  return out;
+}
+
+Result<HoldValue> DecodeHoldValue(std::string_view b) {
+  if (b.size() != kHoldValueSize) {
+    return Status::Error("H value has " + std::to_string(b.size()) + " bytes, want 25");
+  }
+  const auto scope = static_cast<std::uint8_t>(b[0]);
+  if (scope > 1) return Status::Error("H value: scope " + std::to_string(scope) + " is not 0 or 1");
+  HoldValue h;
+  h.scope = static_cast<HoldScope>(scope);
+  h.record_id = GetLE<std::uint64_t>(b, 1);
+  h.placed_at = GetLE<std::int64_t>(b, 9);
+  h.released_at = GetLE<std::int64_t>(b, 17);
+  return h;
+}
+
+std::string Encode(const BlockedValue& x) {
+  std::string out;
+  PutLE<std::int64_t>(&out, x.request_id);
+  out.push_back(static_cast<char>(x.state));
+  return out;
+}
+
+Result<BlockedValue> DecodeBlockedValue(std::string_view b) {
+  if (b.size() != kBlockedValueSize) {
+    return Status::Error("X value has " + std::to_string(b.size()) + " bytes, want 9");
+  }
+  const auto state = static_cast<std::uint8_t>(b[8]);
+  if (state < 1 || state > 7) return Status::Error("X value: state " + std::to_string(state) + " is not 1..7");
+  BlockedValue x;
+  x.request_id = GetLE<std::int64_t>(b, 0);
+  x.state = static_cast<RequestState>(state);
+  return x;
+}
+
 }  // namespace forgetlsm::values

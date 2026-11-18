@@ -9,6 +9,7 @@ add_library(forgetlsm_engine STATIC
   lock_manager.cpp
   model.cpp
   opgen.cpp
+  policy.cpp
   status.cpp
   store.cpp
   value_codec.cpp

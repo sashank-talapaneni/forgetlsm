@@ -8,6 +8,8 @@
 //             record_count u64 | version_count u64
 //   R         retention_until i32 | policy_class u8                        (5 bytes)
 //   V         empty
+//   H         scope u8 | record_id u64 | placed_at i64 | released_at i64  (25 bytes, ADR-10)
+//   X         request_id u64 | state u8                                   (9 bytes, ADR-10)
 #pragma once
 
 #include <array>
@@ -26,6 +28,24 @@ constexpr std::size_t kTagSize = 16;
 constexpr std::size_t kVersionValueFixedSize = 1 + 1 + 4 + 4 + 8 + 8 + kNonceSize + kTagSize;  // 54
 constexpr std::size_t kSubjectValueFixedSize = 8 + 8 + 8;                                     // 24
 constexpr std::size_t kRetentionValueSize = 4 + 1;                                            // 5
+constexpr std::size_t kHoldValueSize = 1 + 8 + 8 + 8;                                         // 25
+constexpr std::size_t kBlockedValueSize = 8 + 1;                                              // 9
+
+// Hold scope (spec section 2 H entry; codes ADR-10).
+enum class HoldScope : std::uint8_t { kSubject = 0, kRecord = 1 };
+const char* HoldScopeName(HoldScope s);  // "SUBJECT", "RECORD"
+
+// Erasure request states (spec section 6; codes ADR-10).
+enum class RequestState : std::uint8_t {
+  kRequested = 1,
+  kPostponed = 2,
+  kAuthorized = 3,
+  kAccessBlocked = 4,
+  kKeyRemoved = 5,
+  kCleanupPending = 6,
+  kCompleted = 7,
+};
+const char* RequestStateName(RequestState s);  // "REQUESTED", ...
 
 // The payload as stored: enc = 0 means plaintext in `ciphertext` with zero nonce and tag.
 struct SealedPayload {
@@ -79,5 +99,31 @@ Result<SubjectValue> DecodeSubjectValue(std::string_view bytes);
 
 std::string Encode(const RetentionValue& r);
 Result<RetentionValue> DecodeRetentionValue(std::string_view bytes);  // exactly 5 bytes
+
+// H entry. released_at = kOpenTxEnd while the hold is active.
+struct HoldValue {
+  HoldScope scope = HoldScope::kSubject;
+  std::uint64_t record_id = 0;  // 0 for SUBJECT scope
+  TxTime placed_at = 0;
+  TxTime released_at = kOpenTxEnd;
+  bool active() const { return released_at == kOpenTxEnd; }
+  friend bool operator==(const HoldValue& a, const HoldValue& b) {
+    return a.scope == b.scope && a.record_id == b.record_id && a.placed_at == b.placed_at &&
+           a.released_at == b.released_at;
+  }
+};
+std::string Encode(const HoldValue& h);
+Result<HoldValue> DecodeHoldValue(std::string_view bytes);  // exactly 25 bytes, scope 0 or 1
+
+// X entry: written when ACCESS_BLOCKED is reached, kept permanently (spec section 2).
+struct BlockedValue {
+  std::int64_t request_id = 0;
+  RequestState state = RequestState::kAccessBlocked;
+  friend bool operator==(const BlockedValue& a, const BlockedValue& b) {
+    return a.request_id == b.request_id && a.state == b.state;
+  }
+};
+std::string Encode(const BlockedValue& x);
+Result<BlockedValue> DecodeBlockedValue(std::string_view bytes);  // exactly 9 bytes, state 1..7
 
 }  // namespace forgetlsm::values

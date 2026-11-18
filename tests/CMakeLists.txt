@@ -21,6 +21,7 @@ add_executable(forgetlsm_tests
   lock_manager_test.cpp
   model_test.cpp
   opgen_test.cpp
+  policy_test.cpp
   replayer_test.cpp
   restart_floor_test.cpp
   status_test.cpp
