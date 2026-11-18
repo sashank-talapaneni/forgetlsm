@@ -30,7 +30,7 @@ fi
 if [[ ! -d "$SRC/.git" ]]; then
   rm -rf "$SRC"
   echo "fetch_rocksdb: cloning $REPO at $TAG"
-  git clone --quiet --depth 1 --branch "$TAG" "$REPO" "$SRC"
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$TAG" "$REPO" "$SRC"
 fi
 HEAD="$(git -C "$SRC" rev-parse HEAD)"
 if [[ "$HEAD" != "$COMMIT" ]]; then

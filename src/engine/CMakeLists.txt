@@ -1,0 +1,10 @@
+add_library(forgetlsm_engine STATIC
+  keys.cpp
+  status.cpp
+  version.cpp
+)
+target_include_directories(forgetlsm_engine PUBLIC "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(forgetlsm_engine PRIVATE FORGETLSM_VERSION="${PROJECT_VERSION}")
+target_link_libraries(forgetlsm_engine
+  PUBLIC RocksDB::rocksdb OpenSSL::Crypto Threads::Threads
+  PRIVATE fl_warnings)

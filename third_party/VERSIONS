@@ -1,9 +1,10 @@
 # ForgetLSM pinned versions (fixed in P0, 2026-11-18). Never change these (CLAUDE.md rule 7, spec D1).
-# Read by scripts/fetch_rocksdb.sh and CMakeLists.txt. Format: KEY=VALUE, no spaces.
+# Read by scripts/fetch_rocksdb.sh and CMakeLists.txt. Format: KEY=VALUE (value runs to end of line).
 
-# RocksDB: built from source as a static library by scripts/fetch_rocksdb.sh
-ROCKSDB_TAG=v10.10.1
-ROCKSDB_COMMIT=4595a5e95ae8525c42e172a054435782b3479c57
+# RocksDB: built from source as a static library by scripts/fetch_rocksdb.sh.
+# v10.6.2 is the newest release whose public headers still compile as C++17 (10.7.0 requires C++20; spec D1 fixes C++17).
+ROCKSDB_TAG=v10.6.2
+ROCKSDB_COMMIT=fae8a27fbd6f54aea1a1bfe32c0d058807ceb8f4
 ROCKSDB_REPO=https://github.com/facebook/rocksdb.git
 # Fixed build options (compression libraries off: spec D20 turns SST/WAL compression off everywhere)
 ROCKSDB_CMAKE_OPTIONS=-DCMAKE_BUILD_TYPE=Release;-DROCKSDB_BUILD_SHARED=OFF;-DPORTABLE=1;-DUSE_RTTI=1;-DFAIL_ON_WARNINGS=OFF;-DWITH_GFLAGS=OFF;-DWITH_SNAPPY=OFF;-DWITH_LZ4=OFF;-DWITH_ZLIB=OFF;-DWITH_ZSTD=OFF;-DWITH_BZ2=OFF;-DWITH_LIBURING=OFF;-DWITH_JEMALLOC=OFF;-DWITH_TBB=OFF;-DWITH_NUMA=OFF;-DWITH_JNI=OFF;-DWITH_TESTS=OFF;-DWITH_ALL_TESTS=OFF;-DWITH_BENCHMARK_TOOLS=OFF;-DWITH_TOOLS=OFF;-DWITH_CORE_TOOLS=OFF;-DWITH_TRACE_TOOLS=OFF;-DWITH_EXAMPLES=OFF
