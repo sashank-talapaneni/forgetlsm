@@ -7,7 +7,7 @@ Phase: P2b DONE (SIGKILL crash test T4, transaction-time floor after restart, tr
 - T3 invariants: PASSED on the model (50 seeds x 2,000 ops) and on the store (StoreT3, 6 seeds x 1,500 ops, I1-I4 after every op).
 - T4 atomic commit: PASSED, all 200 SIGKILL runs (scripts/t4_batches.sh, 10 batches of 20, about 2 s each; "Full T4 progress" below). The 20-run short profile runs in `make test`.
 - T15 determinism: PASSED (T15.SameTraceSameSeedReplaysIdentically: 1,872-line trace replayed twice, every output and the final state identical).
-- make test 171/171; fresh-clone ci.sh: see the last line of this section.
+- make test 171/171. Fresh-clone gate on 063b9b0: `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` -> PASS, 171/171 tests.
 
 ## How Prompt 5 ended (2026-11-19)
 - ADR-9 (team answers): floor restored by a scan on open; T15 in a deterministic replay mode; own JSON parser; payload filler/canary fixed now.
