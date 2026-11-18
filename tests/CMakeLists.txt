@@ -11,6 +11,7 @@ include(GoogleTest)
 add_executable(forgetlsm_tests
   clock_test.cpp
   keys_test.cpp
+  invariants_test.cpp
   model_test.cpp
   status_test.cpp
 )
