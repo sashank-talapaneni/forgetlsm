@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fetch the pinned RocksDB release and build it as a static library.
 # Usage: scripts/fetch_rocksdb.sh        (from the repo root or anywhere)
+# Parallelism: FL_JOBS build jobs (default min(6, nproc); the laptop overheats at 22).
 # Result: third_party/rocksdb/install/{include,lib} used by CMakeLists.txt.
 # Re-running is a no-op once the build stamp matches the pinned commit and options.
 set -euo pipefail
@@ -38,7 +39,8 @@ if [[ "$HEAD" != "$COMMIT" ]]; then
   exit 1
 fi
 
-JOBS="${JOBS:-$(nproc)}"
+JOBS="${FL_JOBS:-$(( $(nproc) < 6 ? $(nproc) : 6 ))}"
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "fetch_rocksdb: FL_JOBS must be a positive integer, got '$JOBS'" >&2; exit 1; }
 GEN=()
 command -v ninja >/dev/null 2>&1 && GEN=(-G Ninja)
 rm -rf "$BUILD" "$INSTALL"

@@ -37,13 +37,14 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 - Inserts and corrections use WriteOptions.sync=false (protocol: ordinary writes); durable_write (sync=true) is ready for erasure state writes.
 - The TxTimeSource is owned by the caller and kept across a store reopen. After a real process restart the transaction-time floor must be restored (TODO P2b crash test / recovery).
 - A git remote exists (origin, GitHub); `git push` works.
+- Build/test parallelism is capped: FL_JOBS (default min(6, nproc)) is passed to the RocksDB build, make/ninja and `ctest -j`; `make t1-full` runs under `nice -n 10`. Reason: the laptop shuts down from heat at 22 threads. Never use bare `--parallel`/`$(nproc)`.
 - RocksDB's CMake uses ccache automatically when it is installed; that is why a fresh-clone RocksDB build can take seconds.
 
 ## Open questions
 - None.
 
 ## Commands
-- `make test`: everything except the full T1 profile (~30 s)
+- `make test`: everything except the full T1 profile (~15 s with 6 jobs). `FL_JOBS=N` changes the job count everywhere.
 - `make t1-full`: full T1 differential profile (run as `nohup make t1-full > /tmp/t1.log 2>&1 &`)
 - `build/tests/forgetlsm_tests --gtest_filter='StoreTest.T2*'`: T2 table read back from RocksDB
 - `build/tests/forgetlsm_tests --gtest_filter='Db.DescribesPinnedOptions'`: prints the pinned RocksDB options

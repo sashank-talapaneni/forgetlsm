@@ -18,11 +18,25 @@ The first run builds RocksDB from source into `third_party/rocksdb/` (a few minu
 Pinned versions are in `third_party/VERSIONS` and never change: RocksDB v10.6.2 built from source, OpenSSL 3.0.13 from the system, GoogleTest v1.17.0 fetched by CMake.
 CMake needs network access the first time it fetches GoogleTest.
 
+### Parallel jobs (`FL_JOBS`)
+
+Builds and tests use at most 6 parallel jobs by default (fewer if the machine has fewer threads), because
+building on all cores overheats the development laptop. `FL_JOBS` overrides this everywhere: the RocksDB
+build in `scripts/fetch_rocksdb.sh`, the make/ninja build and the `ctest -j` run in `scripts/ci.sh` and the Makefile.
+
+```bash
+FL_JOBS=4 make test     # gentler
+FL_JOBS=12 scripts/ci.sh  # faster on a well-cooled machine
+```
+
+`make t1-full` (the long T1 profile) runs under `nice -n 10`.
+
 ## Everyday commands
 
 | Command | What it does |
 |---|---|
-| `make test` | Build (incremental) and run every test |
+| `make test` | Build (incremental) and run every test except the long T1 profile |
+| `make t1-full` | Full T1 differential profile (seeds 1-100 x 10,000 ops), under `nice -n 10` |
 | `make ci` | Same as `scripts/ci.sh` |
 | `make demo` | The ten-step demo (phase P7; not implemented yet) |
 | `make clean` | Remove `build/` |
