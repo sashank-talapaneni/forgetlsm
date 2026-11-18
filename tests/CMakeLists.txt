@@ -22,6 +22,7 @@ add_executable(forgetlsm_tests
   model_test.cpp
   opgen_test.cpp
   policy_test.cpp
+  policy_store_test.cpp
   replayer_test.cpp
   restart_floor_test.cpp
   status_test.cpp

@@ -11,7 +11,11 @@
 // drawing T, building and writing the batch. Reads take the subject stripe shared and
 // read under a RocksDB snapshot taken while holding it. Failpoints: failpoint.h.
 //
-// Not yet: erasure and retention checks (P3), encryption (Prompt 8, through PayloadCodec).
+// Erasure check (spec section 3): every read and write reads the subject's X entry under
+// the subject lock (shared for reads, exclusive for writes). With an X entry, reads
+// return ERASED and writes SUBJECT_ERASING; release_hold is the exception (ADR-10 item 4).
+//
+// Not yet: request_erasure and the erasure steps (Prompt 7), encryption (Prompt 8).
 #pragma once
 
 #include <array>
@@ -30,6 +34,7 @@
 #include "engine/keys.h"
 #include "engine/lock_manager.h"
 #include "engine/payload_codec.h"
+#include "engine/policy.h"
 #include "engine/status.h"
 #include "engine/value_codec.h"
 
@@ -59,6 +64,29 @@ class Store {
                                              std::uint64_t record_id, Day valid_from,
                                              Day valid_to, const std::string& payload);
 
+  // ---- retention and holds (spec sections 3 and 5, ADR-10) ----
+  // Updates the record's R entry (policy_class kept). One commit, one T (not stored, ADR-10
+  // item 3). NOT_FOUND for an unknown subject or record, SUBJECT_ERASING when blocked.
+  Status set_retention(const std::string& external_id, std::uint64_t record_id, Day retention_until);
+  // Writes an active H entry; returns hold_id = the commit's T. record_id must be 0 for
+  // SUBJECT scope and an existing record for RECORD scope (else NOT_FOUND).
+  Result<std::int64_t> place_hold(const std::string& external_id, values::HoldScope scope,
+                                  std::uint64_t record_id);
+  // Sets released_at = the commit's T. NOT_FOUND for an unknown or already released hold.
+  Status release_hold(std::int64_t hold_id);
+
+  // Spec section 5 for the whole subject, from its R and H entries read under the
+  // subject's exclusive lock, at the Clock's today. Writes nothing (ADR-10 item 1).
+  // NOT_FOUND for an unknown subject, SUBJECT_ERASING when blocked.
+  Result<Eligibility> EvaluateEligibility(const std::string& external_id) const;
+
+#ifdef FL_FAILPOINTS
+  // TEST ONLY (compiled with FL_FAILPOINTS, never in Release builds): writes the subject's
+  // X entry under its exclusive lock, standing in for erasure step 3 until Prompt 7.
+  Status TestOnlyWriteBlockedEntry(const std::string& external_id, std::int64_t request_id,
+                                   values::RequestState state);
+#endif
+
   // ---- reads (spec section 3, ADR-5 item 2) ----
   Result<Version> read_current(const std::string& external_id, std::uint64_t record_id) const;
   Result<Version> read_valid_at(const std::string& external_id, std::uint64_t record_id,
@@ -78,6 +106,8 @@ class Store {
     std::set<std::pair<std::uint64_t, std::uint64_t>> v_keys;  // (record_id, version_id) of V entries
     std::map<std::uint64_t, values::RetentionValue> retention;  // R entries by record_id
     std::map<std::uint64_t, std::vector<Version>> records;      // versions CF, by record_id
+    std::map<std::int64_t, values::HoldValue> holds;            // H entries by hold_id
+    std::optional<values::BlockedValue> blocked;                // the X entry, if any
   };
   Result<std::vector<SubjectDump>> DumpAll() const;
 
@@ -93,11 +123,19 @@ class Store {
 
   Store() = default;
 
-  // Phase P3 fills this in (erasure state: X entry -> ERASED / SUBJECT_ERASING).
-  // Called at the start of every read and write, after the subject is resolved
-  // (token is empty for an insert that creates a new subject). Returns OK for now.
-  Status check_subject_state(const std::string& external_id,
+  // The erasure check (spec section 3): reads the X entry through `ro` (the read's
+  // snapshot, or the latest state under a write's exclusive lock). With an X entry,
+  // kRead -> ERASED and kWrite -> SUBJECT_ERASING. OK when there is none, or when token
+  // is empty (an insert that creates a new subject).
+  Status check_subject_state(const rocksdb::ReadOptions& ro, const std::string& external_id,
                              const std::optional<keys::Token>& token, Access access) const;
+  // Runs fn(token) with the subject's stripe held in `mode`, after confirming the
+  // external ID still maps to that token under the lock (ADR-8 item 5).
+  template <typename R, typename Fn>
+  R WithSubjectLock(const std::string& external_id, LockManager::Mode mode, Fn&& fn) const;
+  // The record's R entry; NOT_FOUND "unknown record" if absent.
+  Result<values::RetentionValue> ReadRetention(const rocksdb::ReadOptions& ro, const keys::Token& token,
+                                               std::uint64_t record_id) const;
 
   Result<keys::Token> ResolveSubject(const rocksdb::ReadOptions& ro,
                                      const std::string& external_id) const;

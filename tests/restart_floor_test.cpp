@@ -110,6 +110,70 @@ TEST(RestartFloor, RecoveredFloorEqualsLastCommittedT) {
   EXPECT_EQ(tx.last(), expected);
 }
 
+// P3a commit types (ADR-10): place_hold stores hold_id = placed_at = T, release_hold
+// stores released_at = T, the X entry stores request_id. The floor scan must see each one
+// when it is the last stored T.
+TEST(RestartFloor, CoversHoldPlacementReleaseAndTheXEntry) {
+  for (const char* last : {"place_hold", "release_hold", "x_entry"}) {
+    SCOPED_TRACE(last);
+    TempDir dir("floor");
+    TxTime expected = 0;
+    {
+      SimClock clock(kJan1);
+      TxTimeSource tx(clock);
+      auto store = OpenStore(dir.sub("db"), true, clock, tx);
+      ASSERT_NE(store, nullptr);
+      auto rid = store->insert_record("A", kJan1, "a", kJan1 + 100, 0).value();
+      ASSERT_TRUE(store->insert_record("B", kJan1, "b", kJan1, 0).ok());
+      auto h = store->place_hold("A", values::HoldScope::kRecord, rid).value();
+      expected = tx.last();
+      EXPECT_EQ(h, expected);
+      if (std::string(last) == "release_hold") {
+        ASSERT_TRUE(store->release_hold(h).ok());
+        expected = tx.last();
+      } else if (std::string(last) == "x_entry") {
+        // Prompt 7 sets request_id = T of the request commit; the test helper stores any id.
+        expected = tx.next();
+        ASSERT_TRUE(store->TestOnlyWriteBlockedEntry("B", expected, values::RequestState::kAccessBlocked).ok());
+      }
+      ASSERT_TRUE(store->Close().ok());
+    }
+    SimClock clock(kJan1);
+    TxTimeSource tx(clock);
+    auto store = OpenStore(dir.sub("db"), false, clock, tx);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ScanMaxTxTime().value(), expected);
+    EXPECT_EQ(tx.last(), expected);
+  }
+}
+
+// set_retention draws a T but stores none (ADR-10 item 3): the floor after a restart is
+// the last STORED T, so it may equal set_retention's T minus one, never more than it.
+TEST(RestartFloor, SetRetentionTIsNotStoredSoTheFloorIsTheLastStoredT) {
+  TempDir dir("floor");
+  TxTime last_stored = 0, retention_t = 0;
+  {
+    SimClock clock(kJan1);
+    TxTimeSource tx(clock);
+    auto store = OpenStore(dir.sub("db"), true, clock, tx);
+    ASSERT_NE(store, nullptr);
+    auto rid = store->insert_record("A", kJan1, "a", kJan1 + 100, 0).value();
+    last_stored = tx.last();
+    ASSERT_TRUE(store->set_retention("A", rid, kJan1 + 5).ok());
+    retention_t = tx.last();
+    EXPECT_EQ(retention_t, last_stored + 1);
+    ASSERT_TRUE(store->Close().ok());
+  }
+  SimClock clock(kJan1);
+  TxTimeSource tx(clock);
+  auto store = OpenStore(dir.sub("db"), false, clock, tx);
+  ASSERT_NE(store, nullptr);
+  EXPECT_EQ(tx.last(), last_stored);
+  // The next commit is above every stored T (the guarantee of ADR-9 item 1).
+  auto h = store->place_hold("A", values::HoldScope::kSubject, 0).value();
+  EXPECT_GT(h, last_stored);
+}
+
 // A floor that is already higher (for example kept by the caller across a reopen) is
 // never lowered by the scan.
 TEST(RestartFloor, NeverLowersAHigherFloor) {
