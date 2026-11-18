@@ -3,6 +3,7 @@ add_library(forgetlsm_engine STATIC
   keys.cpp
   invariants.cpp
   model.cpp
+  opgen.cpp
   status.cpp
   version.cpp
 )

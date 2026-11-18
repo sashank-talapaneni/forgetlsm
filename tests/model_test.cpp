@@ -5,11 +5,16 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "engine/clock.h"
+#include "engine/invariants.h"
+#include "engine/opgen.h"
+#include "model_driver.h"
 
 namespace forgetlsm {
 namespace {
@@ -500,6 +505,68 @@ TEST(ModelLimit, ManyPiecesStillWriteAtMostThreeVersions) {
   auto known = model.read_known_at("S1", r, tx.last());
   ASSERT_TRUE(known.ok());
   EXPECT_EQ(known.value().size(), 3u);
+}
+
+
+// ------------------------------------------------------------ T3 ----
+
+// Runs one seeded sequence; returns the full history (op, outcome) as text.
+std::string RunSequence(std::uint64_t seed, int ops, bool check_each, std::map<OpShape, int>* shapes,
+                        std::size_t* max_new_versions) {
+  SimClock clock(kJan1);
+  TxTimeSource tx(clock);
+  ReferenceModel model(clock, tx);
+  ModelDriver driver(clock, model);
+  OpGenerator gen(seed);
+  std::string log;
+  for (int i = 0; i < ops; ++i) {
+    GenOp op = gen.next();
+    OpOutcome out = driver.Apply(op);
+    log += op.ToString() + " => " + out.ToString() + "\n";
+    EXPECT_EQ(out.status.code(), op.expected) << "seed " << seed << ": " << op.ToString() << " => "
+                                              << out.ToString();
+    if (shapes != nullptr && out.status.ok()) ++(*shapes)[op.shape];
+    if (max_new_versions != nullptr && op.kind == OpKind::kCorrect && out.status.ok()) {
+      *max_new_versions = std::max(*max_new_versions, out.ids.size());
+    }
+    if (check_each) {
+      Status inv = check_invariants(model);
+      if (!inv.ok()) {
+        ADD_FAILURE() << "seed " << seed << " after op " << op.ToString() << ": " << inv.ToString();
+        break;
+      }
+    }
+  }
+  return log + model.Dump();
+}
+
+TEST(ModelRandom, T3InvariantsHoldAfterEveryOperation) {
+  std::map<OpShape, int> shapes;
+  std::size_t max_new_versions = 0;
+  for (std::uint64_t seed = 1; seed <= 50; ++seed) {
+    RunSequence(seed, 2000, /*check_each=*/true, &shapes, &max_new_versions);
+    if (HasFailure()) break;
+  }
+  // The sequences covered every correction shape (successful ones).
+  for (OpShape s : {OpShape::kRandom, OpShape::kNested, OpShape::kAdjacent, OpShape::kIdentical,
+                    OpShape::kOpenEnd, OpShape::kSpanning}) {
+    EXPECT_GT(shapes[s], 0) << OpShapeName(s);
+  }
+  // ADR-5 item 3: one correction writes at most 3 versions, and 3 does happen.
+  EXPECT_EQ(max_new_versions, 3u);
+  std::cout << "T3: 50 seeds x 2000 ops, invariants checked after every op; successful ops by shape:";
+  for (const auto& [shape, n] : shapes) std::cout << " " << OpShapeName(shape) << "=" << n;
+  std::cout << "\n";
+}
+
+TEST(ModelRandom, SameSeedGivesIdenticalHistory) {
+  for (std::uint64_t seed : {1u, 17u, 42u}) {
+    std::string first = RunSequence(seed, 2000, false, nullptr, nullptr);
+    std::string second = RunSequence(seed, 2000, false, nullptr, nullptr);
+    EXPECT_EQ(first, second) << "seed " << seed;
+    EXPECT_GT(first.size(), 10000u);
+  }
+  EXPECT_NE(RunSequence(1, 500, false, nullptr, nullptr), RunSequence(2, 500, false, nullptr, nullptr));
 }
 
 }  // namespace
