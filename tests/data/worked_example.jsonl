@@ -1,0 +1,7 @@
+{"trace_header": {"version": 1, "seed": 42, "about": "spec section 4 worked example (T2) as a trace"}}
+{"seq": 1, "phase": "load", "thread": 0, "op": "insert_record", "args": {"external_id": "S000001", "valid_from": "2027-01-01", "retention_until": "2027-06-30", "policy_class": 0, "payload": {"field": "cgpa", "value": 9.2}, "payload_size": 256}}
+{"seq": 2, "phase": "load", "thread": 0, "op": "advance_clock", "args": {"days": 68}}
+{"seq": 3, "phase": "load", "thread": 0, "op": "correct", "args": {"external_id": "S000001", "record_ref": 1, "valid_from": "2027-03-01", "valid_to": null, "payload": {"field": "cgpa", "value": 9.5}, "payload_size": 256}}
+{"seq": 4, "phase": "measure", "thread": 0, "op": "history", "args": {"external_id": "S000001", "record_ref": 1}}
+{"seq": 5, "phase": "measure", "thread": 0, "op": "read_bitemporal", "args": {"external_id": "S000001", "record_ref": 1, "v": "2027-03-05", "k": 1804291200000000}}
+{"seq": 6, "phase": "measure", "thread": 0, "op": "read_bitemporal", "args": {"external_id": "S000001", "record_ref": 1, "v": "2027-03-05", "k": 1804723200000000}}

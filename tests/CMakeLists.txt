@@ -21,14 +21,16 @@ add_executable(forgetlsm_tests
   lock_manager_test.cpp
   model_test.cpp
   opgen_test.cpp
+  replayer_test.cpp
   restart_floor_test.cpp
   status_test.cpp
   store_t3_test.cpp
   store_test.cpp
   value_codec_test.cpp
 )
-target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
-target_compile_definitions(forgetlsm_tests PRIVATE FL_CRASH_CHILD="$<TARGET_FILE:forgetlsm_crash_child>")
+target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine forgetlsm_replay GTest::gtest_main fl_warnings)
+target_compile_definitions(forgetlsm_tests PRIVATE FL_CRASH_CHILD="$<TARGET_FILE:forgetlsm_crash_child>"
+  FL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_dependencies(forgetlsm_tests forgetlsm_crash_child)
 # A deadlock shows up as a timeout instead of a hang.
 gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 600)
@@ -56,3 +58,7 @@ set_tests_properties(t4_full PROPERTIES LABELS t4_full TIMEOUT 14400)
 add_test(NAME cli_smoke
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/cli_smoke.sh"
           "$<TARGET_FILE:forgetlsm>" "$<TARGET_FILE:fl_bench>" "${PROJECT_VERSION}")
+
+# Small driver for the trace replayer (fl_bench itself is phase P6).
+add_executable(forgetlsm_replay_driver replay_driver.cpp)
+target_link_libraries(forgetlsm_replay_driver PRIVATE forgetlsm_replay fl_warnings)
