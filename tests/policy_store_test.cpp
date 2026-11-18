@@ -169,6 +169,24 @@ TEST(T6, WholeSubjectRuleOneRecordInRetentionPostponesEverythingAndChangesNothin
   // There are no key files yet (P4); the key-file part of T6 is checked from Prompt 8 on.
 }
 
+// T6 with the record order reversed: the record still in retention is the LAST one, so
+// a rule that looked at only some records would wrongly report ELIGIBLE.
+TEST(T6, WholeSubjectRuleHoldsWhicheverRecordIsInRetention) {
+  TempDir dir("t6");
+  SimClock clock(kJan1);
+  TxTimeSource tx(clock);
+  auto store = OpenStore(dir.sub("db"), true, clock, tx);
+  ASSERT_NE(store, nullptr);
+  ASSERT_TRUE(store->insert_record("S000001", kJan1, "advisory", kMar31, 1).ok());  // expires first
+  ASSERT_TRUE(store->insert_record("S000001", kJan1, "x", kMar31, 1).ok());
+  auto cgpa = store->insert_record("S000001", kJan1, "9.2", kJun30, 0).value();      // still in retention
+  ASSERT_TRUE(clock.set_day(DayFromCivil(2027, 6, 1)).ok());
+  auto e = store->EvaluateEligibility("S000001").value();
+  EXPECT_FALSE(e.eligible);
+  ASSERT_EQ(e.reasons.size(), 1u);
+  EXPECT_EQ(e.reasons[0].record_id, cgpa);
+}
+
 // ------------------------------------------------------------- T5, eligibility part ----
 
 TEST(T5Eligibility, RetentionBoundaryHoldOnlyAndReleaseWithReadsStillSucceeding) {
