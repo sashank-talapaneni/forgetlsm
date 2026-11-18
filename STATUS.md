@@ -80,3 +80,4 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 - T4 runs 1-20: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 1-20: 0 failed; 20 killed (3 by timer), in-flight op present in 8; 2.0 s
 - T4 runs 21-40: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 21-40: 0 failed; 20 killed (4 by timer), in-flight op present in 6; 1.9 s
 - T4 runs 41-60: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 41-60: 0 failed; 20 killed (6 by timer), in-flight op present in 7; 1.9 s
+- T4 runs 61-80: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 61-80: 0 failed; 20 killed (3 by timer), in-flight op present in 5; 1.9 s
