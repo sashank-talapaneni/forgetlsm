@@ -1,4 +1,5 @@
 add_library(forgetlsm_engine STATIC
+  bitemporal.cpp
   clock.cpp
   keys.cpp
   invariants.cpp
