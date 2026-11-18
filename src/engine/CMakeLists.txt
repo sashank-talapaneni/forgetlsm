@@ -1,4 +1,5 @@
 add_library(forgetlsm_engine STATIC
+  clock.cpp
   keys.cpp
   status.cpp
   version.cpp

@@ -9,6 +9,7 @@ FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
 add_executable(forgetlsm_tests
+  clock_test.cpp
   keys_test.cpp
   status_test.cpp
 )
