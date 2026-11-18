@@ -17,6 +17,7 @@ add_executable(forgetlsm_tests
   failpoint_test.cpp
   keys_test.cpp
   invariants_test.cpp
+  json_test.cpp
   lock_manager_test.cpp
   model_test.cpp
   opgen_test.cpp

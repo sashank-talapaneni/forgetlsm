@@ -4,6 +4,7 @@ add_library(forgetlsm_engine STATIC
   db.cpp
   keys.cpp
   invariants.cpp
+  json.cpp
   failpoint.cpp
   lock_manager.cpp
   model.cpp
