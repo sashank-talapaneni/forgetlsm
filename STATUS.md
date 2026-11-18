@@ -8,6 +8,7 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 - Deliberate-failure checks (done, then restored): no subject lock in correct -> same-subject and shared-subject tests fail (overlapping believed versions in reads, replay differs), 3/3 runs; T drawn outside the commit mutex -> "transaction times not increasing in commit order", 3/3; no external-ID stripe -> concurrent first inserts give record_count 1 instead of 3, 3/3.
 - ThreadSanitizer: `make tsan` (build-tsan/, our code + gtest instrumented; pinned RocksDB is not). 33 tests, 0 reports, with two suppressions for RocksDB-internal write sites (tests/tsan.supp explains; matched 131 + 1 times). Before suppressing, all 15 reports were writes by RocksDB to its own memory (memtable arena, SST index reader).
 - FL_JOBS default is now 3 everywhere (Makefile, ci.sh, fetch_rocksdb.sh, test threads); `make test` runs under nice -n 10.
+- Fresh-clone gate 2026-11-19 on 651fd36: `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` -> PASS, 154/154 tests.
 
 ## Done
 - P0: pins, CMake, keys, Status/Result, Makefile, ci.sh, README, trace schema.
