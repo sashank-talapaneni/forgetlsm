@@ -5,7 +5,7 @@ Phase: P1b DONE (RocksDB store), Prompt 3 complete. Next: Prompt 4 (P2a, concurr
 - Full T1 profile REDUCED from seeds 1-100 to seeds 1-60 by team decision (docs/decisions.md ADR-7): laptop thermal constraints, and 42+ seeds had already passed with 0 failures. This deviates from docs/evaluation.md T1 (seeds 1-100); the team updates that doc itself.
 - Seeds 1-60 x 10,000 ops all PASSED, 0 failures (20 batches, see "Full T1 progress" at the end). The batch runner was paused after batch 58-60 had been committed and pushed (00e60c0) and then stopped; no batch was cut short.
 - Makefile, scripts/t1_batches.sh, the FullT1Profile test (default and allowed range), tests/CMakeLists.txt and README now say 1-60. The fast profile in `make test` (seeds 1-10 x 2,000 ops) is unchanged.
-- The fresh-clone gate was rerun with FL_JOBS=3 (result in the Prompt 3 STATUS REPORT and the commit log).
+- Fresh-clone gate rerun 2026-11-19 on 53a3fbf: `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` -> PASS, 133/133 tests.
 - Earlier history: the first `make t1-full` used all 22 hardware threads and overheated the laptop; fixed in d5ce37b (T1 threads = FL_JOBS). Batches ran under nice -n 10 on 3 threads (the session's 3-CPU cgroup quota is deliberate; do not change it); 6-thread batches (seeds 25-36) gave no speedup.
 
 ## Done
