@@ -77,3 +77,4 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 - seeds 58-60: PASSED in 363 s, FL_JOBS=3, 2026-11-19. T1 full profile: seeds 58-60 x 10000 ops, 0 seeds failed; 300 checks, 48863235 compared queries, 68 reopens, 51643 versions at the end; 363.6 s on 3 threads
 
 ## Full T4 progress (runs 1-200, one SIGKILL crash child each; one line per batch, appended by scripts/t4_batches.sh)
+- T4 runs 1-20: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 1-20: 0 failed; 20 killed (3 by timer), in-flight op present in 8; 2.0 s
