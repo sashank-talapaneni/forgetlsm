@@ -52,3 +52,4 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 
 ## Full T1 progress (seeds 1-100 x 10,000 ops; one line per batch, appended by scripts/t1_batches.sh)
 - seeds 1-3: PASSED in 372 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 1-3 x 10000 ops, 0 seeds failed; 300 checks, 48981295 compared queries, 83 reopens, 51757 versions at the end; 371.7 s on 3 threads
+- seeds 4-6: PASSED in 366 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 4-6 x 10000 ops, 0 seeds failed; 300 checks, 48882788 compared queries, 82 reopens, 51645 versions at the end; 366.6 s on 3 threads
