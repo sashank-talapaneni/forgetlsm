@@ -1,0 +1,668 @@
+<title>ForgetLSM Console</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: fixed sidebar + working column over a fixed "strata" backdrop (transaction-time layers with record rectangles).
+   Committed dark look: ink ground, teal = valid data, amber = hold/postponed, red = erased/tampered. */
+:root{
+  --bg:#0a131b; --layer:#0e1a24; --surface:#12212d; --surface2:#172a38; --line:#25394a;
+  --fg:#e8eff4; --muted:#93a5b3; --teal:#34c3b3; --tealbg:rgba(52,195,179,.13);
+  --amber:#e5a63e; --amberbg:rgba(229,166,62,.13); --red:#f0685d; --redbg:rgba(240,104,93,.13); --blue:#5ea4ea;
+  --sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/20px var(--sans);-webkit-font-smoothing:antialiased}
+#root{min-height:100%}
+button,input,select{font:inherit;color:inherit}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.mono{font-family:var(--mono);font-size:12px}
+.muted{color:var(--muted)}
+.backdrop{position:fixed;inset:0;z-index:0;pointer-events:none}
+.backdrop svg{width:100%;height:100%;display:block}
+.app{position:relative;z-index:1;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100%}
+.side{background:rgba(9,17,24,.86);border-right:1px solid var(--line);padding:22px 16px;display:flex;flex-direction:column;gap:20px;backdrop-filter:blur(6px)}
+.brand{display:flex;gap:10px;align-items:center}
+.brand b{font-size:19px;font-weight:600;letter-spacing:-.2px;display:block;line-height:22px}
+.brand span{font-size:12px;color:var(--muted)}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{padding:9px 12px;border-radius:6px;color:var(--muted);border:1px solid transparent}
+.nav a:hover{color:var(--fg);background:var(--surface)}
+.nav a[aria-current=page]{background:var(--surface2);color:var(--fg);font-weight:600;border-color:var(--line)}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label,.lbl{font-size:12px;color:var(--muted)}
+.ctl{height:36px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);width:100%}
+.clockbox{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.clockbox .mono{font-size:15px;display:block;margin-top:2px}
+.proto{margin-top:auto;border:1px dashed #3a5266;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.proto h4{margin:0;font-size:12px;font-weight:600;color:var(--amber)}
+.proto p{margin:0;font-size:12px;color:var(--muted);line-height:17px}
+.chk{display:flex;gap:8px;align-items:center;font-size:13px}
+.team{font-size:12px;color:var(--muted);line-height:17px}
+.main{padding-block:28px 28px;padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:20px;min-width:0;max-width:1180px;width:100%}
+.head{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-end}
+.head h1{margin:0;font-size:26px;line-height:32px;font-weight:600;letter-spacing:-.3px}
+.head p{margin:2px 0 0;color:var(--muted);max-width:60ch}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid currentColor;font-size:12px;font-weight:500;white-space:nowrap}
+.chip.teal{color:var(--teal);background:var(--tealbg)}
+.chip.amber{color:var(--amber);background:var(--amberbg)}
+.chip.red{color:var(--red);background:var(--redbg)}
+.chip.plain{color:var(--muted);background:transparent}
+.card{background:rgba(18,33,45,.97);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.card h3{margin:0 0 10px;font-size:15px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:20px;align-items:stretch}
+.btn{height:38px;padding:0 16px;border-radius:6px;border:1px solid var(--line);background:var(--surface2);font-weight:500;cursor:pointer}
+.btn:hover:not(:disabled){border-color:var(--muted)}
+.btn.primary{background:var(--teal);border-color:var(--teal);color:#04201d;font-weight:600}
+.btn.primary:hover:not(:disabled){filter:brightness(1.08)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.sm{height:30px;padding:0 10px;font-size:13px}
+.answer{flex:1 1 320px;backdrop-filter:blur(4px);border:1px solid var(--teal);background:#123a3a;border-radius:8px;padding:10px 14px}
+.answer.red{border-color:var(--red);background:var(--redbg)}
+.answer.gray{border-color:var(--line);background:var(--surface)}
+.answer b.big{display:block;font-size:22px;line-height:28px;font-weight:600}
+.answer small{color:var(--muted);font-size:13px}
+.plotwrap{position:relative;aspect-ratio:700/400;width:100%}
+.plotwrap.compact{aspect-ratio:600/300}
+.plotwrap svg,.plotwrap canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.tomb{position:absolute;inset:0;border:1px dashed var(--red);border-radius:8px;background:var(--redbg);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;gap:6px}
+.tomb b{font-size:18px;color:var(--red)}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;font-weight:500;color:var(--muted);font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.tbl td.mono{white-space:nowrap}
+.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl tr.hl td{background:var(--tealbg)}
+.tblwrap{overflow-x:auto}
+.steps{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.step{border:1px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;background:var(--surface);min-width:0;transition:border-color .3s,background .3s}
+.step .t{display:flex;gap:8px;align-items:center;font-weight:600;font-size:13px}
+.dot{width:26px;height:26px;border-radius:50%;border:1px solid var(--muted);color:var(--muted);display:flex;align-items:center;justify-content:center;font-size:12px;flex:none}
+.step.done{border-color:var(--teal)}
+.step.done .dot{background:var(--teal);border-color:var(--teal);color:#04201d}
+.step.now{border:2px solid var(--teal);background:var(--tealbg);padding:9px}
+.step.now .dot{border-color:var(--teal);color:var(--teal)}
+.step.now .dot::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--teal);animation:pulse 1s infinite}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--teal);transition:width .4s}
+.reason{padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:6px;margin-top:6px}
+.keychip{display:inline-flex;gap:8px;align-items:center}
+.keyicon{transition:opacity .8s,filter .8s,transform .8s}
+.keyicon.gone{opacity:.15;filter:blur(2px);transform:translateY(4px) rotate(18deg)}
+.chain{display:flex;align-items:center;overflow-x:auto;padding:4px 0 8px}
+.blk{flex:none;width:34px;height:30px;border-radius:5px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;color:var(--muted);transition:background .25s,border-color .25s,color .25s}
+.lnk{flex:none;width:12px;height:2px;background:var(--line);transition:background .25s}
+.blk.ok{border-color:var(--teal);background:var(--tealbg);color:var(--teal)}
+.blk.bad{border-color:var(--red);background:var(--redbg);color:var(--red)}
+.lnk.ok{background:var(--teal)}.lnk.bad{background:transparent;border-top:2px dashed var(--red);height:0}
+.ax{fill:var(--muted);font-size:11px;font-family:var(--sans)}
+.axl{fill:var(--fg);font-size:12px;font-family:var(--sans)}
+.gl{stroke:var(--line);stroke-width:1}
+.axis{stroke:var(--muted);stroke-width:1.2}
+.tag{fill:var(--fg);font-size:11.5px;font-family:var(--mono)}
+.vt{font-size:12.5px;font-family:var(--sans);fill:var(--fg)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;align-items:center}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:6px;vertical-align:-2px}
+.cfg{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.spec h2{font-size:17px;margin:0 0 8px}
+.spec p{margin:0 0 8px;color:var(--muted);max-width:70ch}
+.spec code{font-family:var(--mono);font-size:12px;background:var(--surface2);padding:1px 5px;border-radius:4px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+@media (max-width:860px){
+  .app{grid-template-columns:1fr}
+  .side{border-right:0;border-bottom:1px solid var(--line);padding:14px max(16px,env(safe-area-inset-left,0px))}
+  .proto{margin-top:0}
+  .main{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.pbar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(7,14,20,.97);border-top:1px solid var(--teal);padding:10px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.pdots{display:flex;gap:6px;margin-bottom:8px}
+.pdots i{flex:1;height:4px;border-radius:2px;background:var(--line)}
+.pdots i.done{background:var(--teal)}.pdots i.cur{background:var(--amber)}
+.pbody{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between}
+.ptext{flex:1 1 480px;min-width:0}
+.ptitle{font-weight:600;font-size:16px;line-height:22px}
+.ptext p{margin:2px 0 8px;color:var(--muted);max-width:80ch}
+.pcmd{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pcmd code{font-family:var(--mono);font-size:12px;background:var(--surface2);border:1px solid var(--line);border-radius:6px;padding:5px 9px;overflow-wrap:anywhere}
+.pout{margin:8px 0 0;font:12px/17px var(--mono);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 10px;white-space:pre-wrap}
+.pbtns{display:flex;gap:8px;flex-wrap:wrap}
+.presenting .main{padding-bottom:250px}
+
+.card[id]{scroll-margin-top:20px}
+
+</style>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+const toDay = (s) => Math.round(Date.parse(s + "T00:00:00Z") / 864e5);
+const fromDay = (d) => new Date(Math.floor(d) * 864e5).toISOString().slice(0, 10);
+const OPEN = 1e9;
+const frac = (h, m) => (h * 60 + m) / 1440;
+const D = (s, h = 0, m = 0) => toDay(s) + frac(h, m);
+const X0 = toDay("2027-01-01"), X1 = X0 + 181, Y0 = toDay("2027-01-01"), Y1 = Y0 + 79;
+const PX = [70, 650], PY = [30, 330];
+const xS = (d) => PX[0] + (Math.min(Math.max(d, X0), X1) - X0) / (X1 - X0) * (PX[1] - PX[0]);
+const yS = (t) => PY[1] - (Math.min(Math.max(t, Y0), Y1) - Y0) / (Y1 - Y0) * (PY[1] - PY[0]);
+const RECORDS = {
+  CGPA: { label: "CGPA", versions: [
+    { id: "v1", vf: D("2027-01-01"), vt: OPEN, tf: D("2027-01-01"), tt: D("2027-03-10"), val: "9.2" },
+    { id: "v2", vf: D("2027-01-01"), vt: D("2027-03-01"), tf: D("2027-03-10"), tt: OPEN, val: "9.2" },
+    { id: "v3", vf: D("2027-03-01"), vt: OPEN, tf: D("2027-03-10"), tt: OPEN, val: "9.5" }
+  ] },
+  NOTE: { label: "Advisory note", versions: [
+    { id: "v1", vf: D("2027-01-01"), vt: OPEN, tf: D("2027-01-01"), tt: OPEN, val: "Meet advisor before May" }
+  ] }
+};
+const versionsFor = (rec, stage) => {
+  const base = RECORDS[rec].versions;
+  if (rec === "NOTE") return stage >= 1 ? base : [];
+  if (stage >= 2) return base;
+  if (stage === 1) return [{ ...base[0], tt: OPEN }];
+  return [];
+};
+const queryRec = (vers, v, k) => vers.find((x) => x.vf <= v && v < x.vt && x.tf <= k + 0.9999 && k + 0.9999 < x.tt) || null;
+const fmtT = (t) => t >= OPEN ? "open" : fromDay(t).slice(5);
+const fmtV = (d) => d >= OPEN ? "open" : fromDay(d).slice(5);
+async function sha(s) {
+  try {
+    const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+    return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  } catch (e) {
+    let h = 2166136261;
+    for (const c of s) {
+      h ^= c.charCodeAt(0);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, "0").repeat(8);
+  }
+}
+const GENESIS = "0".repeat(64);
+const entryText = (prev, e) => [prev, e.seq, e.time, e.event, e.token].join("|");
+async function makeEntry(prev, seq, time, event, token) {
+  const e = { seq, time, event, token };
+  e.hash = await sha(entryText(prev, e));
+  return e;
+}
+async function seedAudit() {
+  return [];
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const reduced = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function Backdrop() {
+  const shapes = useMemo(() => {
+    let s = 7;
+    const r = () => (s = s * 16807 % 2147483647) / 2147483647;
+    const bands = Array.from({ length: 18 }, (_, i) => ({ y: i * 56, h: 56, o: i % 2 ? 0 : 0.6 }));
+    const rects = Array.from({ length: 34 }, () => {
+      const y = Math.floor(r() * 16) * 56 + 8, h = 40 - Math.floor(r() * 12), x = r() * 1300, w = 120 + r() * 420;
+      return { x, y, w, h, t: r() > 0.72 };
+    });
+    const hex = Array.from({ length: 70 }, () => ({ x: 900 + r() * 640, y: 40 + r() * 920, c: "0123456789abcdef"[Math.floor(r() * 16)], o: 0.12 + r() * 0.3 }));
+    return { bands, rects, hex };
+  }, []);
+  return /* @__PURE__ */ React.createElement("div", { className: "backdrop", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 1600 1000", preserveAspectRatio: "xMidYMid slice" }, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("linearGradient", { id: "fade", x1: "0", y1: "0", x2: "1", y2: "0" }, /* @__PURE__ */ React.createElement("stop", { offset: "0", stopColor: "#0a131b", stopOpacity: "0.4" }), /* @__PURE__ */ React.createElement("stop", { offset: "1", stopColor: "#0a131b", stopOpacity: "0" }))), shapes.bands.map((b, i) => /* @__PURE__ */ React.createElement("rect", { key: i, x: "0", y: b.y, width: "1600", height: b.h, fill: "#12212d", opacity: b.o })), shapes.bands.map((b, i) => /* @__PURE__ */ React.createElement("line", { key: "l" + i, x1: "0", x2: "1600", y1: b.y, y2: b.y, stroke: "#2c4458", strokeOpacity: "0.7" })), shapes.rects.map((q, i) => /* @__PURE__ */ React.createElement("rect", { key: i, x: q.x, y: q.y, width: q.w, height: q.h, rx: "3", fill: q.t ? "#34c3b3" : "none", fillOpacity: "0.09", stroke: q.t ? "#34c3b3" : "#6f8aa0", strokeOpacity: q.t ? 0.5 : 0.36 })), shapes.hex.map((h, i) => /* @__PURE__ */ React.createElement("text", { key: i, x: h.x, y: h.y, fontSize: "13", fontFamily: "IBM Plex Mono, monospace", fill: "#34c3b3", opacity: h.o }, h.c)), /* @__PURE__ */ React.createElement("rect", { width: "1600", height: "1000", fill: "url(#fade)" })));
+}
+function Plot({ vers, q, erased, compact, erasedOn }) {
+  const [mode, setMode] = useState(erased ? "gone" : "live");
+  const prev = useRef(erased);
+  const cv = useRef(null), wrap = useRef(null);
+  const vb = compact ? [60, 20, 600, 300] : [0, 0, 700, 400];
+  const geo = vers.map((v) => ({ id: v.id, x1: xS(v.vf), x2: xS(Math.min(v.vt, X1)), y1: yS(Math.min(v.tt, Y1)), y2: yS(v.tf) }));
+  useEffect(() => {
+    if (erased && !prev.current) {
+      if (reduced()) setMode("gone");
+      else setMode("dissolve");
+    } else if (!erased) setMode("live");
+    else if (erased && mode === "live" && prev.current) setMode("gone");
+    prev.current = erased;
+  }, [erased]);
+  useEffect(() => {
+    if (mode !== "dissolve") return;
+    const c = cv.current, w = wrap.current;
+    if (!c || !w) return;
+    const dpr = window.devicePixelRatio || 1, W = w.clientWidth, H = w.clientHeight;
+    c.width = W * dpr;
+    c.height = H * dpr;
+    const g = c.getContext("2d");
+    g.scale(dpr, dpr);
+    const sc = W / vb[2];
+    const cells = [];
+    geo.forEach((r, ri) => {
+      for (let x = r.x1; x < r.x2; x += 13) for (let y = r.y1; y < r.y2; y += 15) cells.push({ x, y, d: Math.random() * 1300, ri, ch: "0123456789abcdef"[Math.floor(Math.random() * 16)] });
+    });
+    const t0 = performance.now();
+    let raf;
+    const tick = (t) => {
+      const e = t - t0;
+      g.clearRect(0, 0, W, H);
+      g.font = `${Math.max(9, 11 * sc)}px "IBM Plex Mono", monospace`;
+      g.textBaseline = "top";
+      let alive = false;
+      for (const c2 of cells) {
+        const a = 1 - Math.min(Math.max((e - c2.d) / 750, 0), 1);
+        if (a <= 0) continue;
+        alive = true;
+        if (Math.random() < 0.18) c2.ch = "0123456789abcdef"[Math.floor(Math.random() * 16)];
+        g.fillStyle = (c2.ri === 0 && vers.length > 1 ? "rgba(147,165,179," : "rgba(52,195,179,") + (a * 0.9).toFixed(2) + ")";
+        g.fillText(c2.ch, (c2.x - vb[0]) * sc, (c2.y - vb[1]) * sc);
+      }
+      if (alive) raf = requestAnimationFrame(tick);
+      else setMode("gone");
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [mode]);
+  const active = q && queryRec(vers, q.v, q.k);
+  const showShapes = mode === "live";
+  return /* @__PURE__ */ React.createElement("div", { className: "plotwrap" + (compact ? " compact" : ""), ref: wrap }, mode !== "gone" && /* @__PURE__ */ React.createElement("svg", { viewBox: vb.join(" "), role: "img", "aria-label": "Bitemporal plot: valid time horizontal, transaction time vertical, one rectangle per version" }, !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, [["2027-02-01"], ["2027-03-01"], ["2027-04-01"], ["2027-05-01"], ["2027-06-01"]].map(([d]) => /* @__PURE__ */ React.createElement("line", { key: d, className: "gl", x1: xS(toDay(d)), x2: xS(toDay(d)), y1: PY[0], y2: PY[1] })), ["2027-02-01", "2027-03-01"].map((d) => /* @__PURE__ */ React.createElement("line", { key: d, className: "gl", y1: yS(toDay(d)), y2: yS(toDay(d)), x1: PX[0], x2: PX[1] })), /* @__PURE__ */ React.createElement("line", { className: "axis", x1: PX[0], x2: PX[1], y1: PY[1], y2: PY[1] }), /* @__PURE__ */ React.createElement("line", { className: "axis", x1: PX[0], x2: PX[0], y1: PY[0], y2: PY[1] })), /* @__PURE__ */ React.createElement("g", { style: { opacity: showShapes ? 1 : 0, transition: "opacity .5s" } }, geo.map((r, i) => {
+    const on = active && active.id === r.id;
+    return /* @__PURE__ */ React.createElement("g", { key: r.id }, /* @__PURE__ */ React.createElement("rect", { x: r.x1, y: r.y1, width: r.x2 - r.x1, height: r.y2 - r.y1, rx: "2", fill: on ? "rgba(52,195,179,.22)" : "rgba(147,165,179,.10)", stroke: on ? "#34c3b3" : "#6f8394", strokeWidth: on ? 2.5 : 1.2 }), r.y2 - r.y1 > 24 && /* @__PURE__ */ React.createElement("text", { className: "vt", x: r.x1 + 11, y: r.y1 + 20 }, `${r.id} \xB7 ${vers[i].val}`));
+  })), !compact && q && showShapes && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("line", { x1: xS(q.v), x2: xS(q.v), y1: "24", y2: PY[1], stroke: "#e8eff4", strokeDasharray: "5 4", strokeOpacity: ".8" }), /* @__PURE__ */ React.createElement("line", { x1: "64", x2: PX[1], y1: yS(q.k + 0.9999), y2: yS(q.k + 0.9999), stroke: "#e8eff4", strokeDasharray: "5 4", strokeOpacity: ".8" }), /* @__PURE__ */ React.createElement("circle", { cx: xS(q.v), cy: yS(q.k + 0.9999), r: "6", fill: active ? "#34c3b3" : "#f0685d", stroke: "#0a131b", strokeWidth: "2" })), !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("g", { className: "ax", textAnchor: "middle" }, ["2027-01-01", "2027-02-01", "2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01"].map((d) => /* @__PURE__ */ React.createElement("text", { key: d, x: xS(toDay(d)), y: "350" }, fromDay(toDay(d)).slice(5))), /* @__PURE__ */ React.createElement("text", { x: PX[1], y: "350" }, "open \u2192")), /* @__PURE__ */ React.createElement("g", { className: "ax", textAnchor: "end" }, ["2027-01-01", "2027-02-01", "2027-03-01"].map((d) => /* @__PURE__ */ React.createElement("text", { key: d, x: "62", y: yS(toDay(d)) + 4 }, fromDay(toDay(d)).slice(5))), /* @__PURE__ */ React.createElement("text", { x: "62", y: "34" }, "03-20")), /* @__PURE__ */ React.createElement("text", { className: "axl", x: "360", y: "382", textAnchor: "middle" }, "valid time (when it was true)"), /* @__PURE__ */ React.createElement("text", { className: "axl", x: "16", y: "180", textAnchor: "middle", transform: "rotate(-90 16 180)" }, "transaction time (when we knew)"))), mode === "dissolve" && /* @__PURE__ */ React.createElement("canvas", { ref: cv, "aria-hidden": "true" }), mode === "gone" && /* @__PURE__ */ React.createElement("div", { className: "tomb", role: "status" }, /* @__PURE__ */ React.createElement("b", null, "Subject erased"), /* @__PURE__ */ React.createElement("span", null, erasedOn ? `Erased on ${erasedOn}, request 1.` : "Erasure in progress."), /* @__PURE__ */ React.createElement("span", { className: "muted" }, "No values and no versions remain. A tombstone keeps reads answering ERASED.")));
+}
+const CFG = { A: "var(--muted)", B: "var(--blue)", C: "var(--amber)", D: "var(--teal)" };
+function LineChart({ series, xDomain, xTicks, yMax, yTicks, xLabel, yLabel, cat }) {
+  const W = 560, H = 250, L = 56, R = 540, T = 24, B = 190;
+  const px = (x) => cat ? L + x / (cat - 1) * (R - L) : L + (x - xDomain[0]) / (xDomain[1] - xDomain[0]) * (R - L);
+  const py = (y) => B - y / yMax * (B - T);
+  return /* @__PURE__ */ React.createElement("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": `${yLabel} against ${xLabel}`, style: { display: "block" } }, yTicks.map((t) => /* @__PURE__ */ React.createElement("g", { key: t }, /* @__PURE__ */ React.createElement("line", { className: "gl", x1: L, x2: R, y1: py(t), y2: py(t) }), /* @__PURE__ */ React.createElement("text", { className: "ax", x: L - 6, y: py(t) + 4, textAnchor: "end" }, t))), /* @__PURE__ */ React.createElement("line", { className: "axis", x1: L, x2: R, y1: B, y2: B }), /* @__PURE__ */ React.createElement("line", { className: "axis", x1: L, x2: L, y1: T, y2: B }), xTicks.map((t, i) => /* @__PURE__ */ React.createElement("text", { key: i, className: "ax", x: px(cat ? i : t.v), y: B + 16, textAnchor: "middle" }, cat ? t : t.l)), series.map((s) => /* @__PURE__ */ React.createElement("polyline", { key: s.k, points: s.pts.map(([x, y]) => `${px(x).toFixed(1)},${py(y).toFixed(1)}`).join(" "), fill: "none", strokeWidth: "2.4", strokeLinejoin: "round", strokeDasharray: s.k === "A" ? "6 4" : void 0, style: { stroke: CFG[s.k] } })), /* @__PURE__ */ React.createElement("text", { className: "axl", x: (L + R) / 2, y: "236", textAnchor: "middle" }, xLabel), /* @__PURE__ */ React.createElement("text", { className: "axl", x: "12", y: "108", textAnchor: "middle", transform: "rotate(-90 12 108)" }, yLabel));
+}
+function BarChart({ cfgs, idx }) {
+  const metrics = idx ? ["Write amp.", "Space amp."] : ["Read", "Write", "Historical"];
+  const data = idx ? { A: [1, 1], B: [1.22, 1.08], C: [1.45, 1.19], D: [1.52, 1.25] } : { A: [1, 1, 1], B: [1.14, 1.22, 1.1], C: [1.31, 1.45, 1.2], D: [1.36, 1.52, 1.27] };
+  const L = 56, R = 540, T = 24, B = 190, py = (y) => B - y / 1.8 * (B - T);
+  const gw = (R - L) / metrics.length, bw = Math.min(26, (gw - 30) / Math.max(cfgs.length, 1));
+  return /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 560 250", width: "100%", role: "img", "aria-label": "Overhead against configuration A", style: { display: "block" } }, [0, 0.6, 1.2, 1.8].map((t) => /* @__PURE__ */ React.createElement("g", { key: t }, /* @__PURE__ */ React.createElement("line", { className: "gl", x1: L, x2: R, y1: py(t), y2: py(t) }), /* @__PURE__ */ React.createElement("text", { className: "ax", x: L - 6, y: py(t) + 4, textAnchor: "end" }, t, "\xD7"))), /* @__PURE__ */ React.createElement("line", { className: "axis", x1: L, x2: R, y1: B, y2: B }), metrics.map((m, mi) => /* @__PURE__ */ React.createElement("g", { key: m }, cfgs.map((c, ci) => {
+    const x = L + mi * gw + (gw - cfgs.length * bw) / 2 + ci * bw;
+    const v = data[c][mi];
+    return /* @__PURE__ */ React.createElement("rect", { key: c, x, y: py(v), width: bw - 3, height: B - py(v), rx: "2", style: { fill: CFG[c] } });
+  }), /* @__PURE__ */ React.createElement("text", { className: "ax", x: L + mi * gw + gw / 2, y: B + 16, textAnchor: "middle" }, m))), /* @__PURE__ */ React.createElement("text", { className: "axl", x: "12", y: "108", textAnchor: "middle", transform: "rotate(-90 12 108)" }, "cost against A"));
+}
+const mk = (xs, base, slope, curve = 1) => xs.map((x, i) => [i, base * (1 + slope * Math.pow(i, curve))]);
+const EXPS = {
+  E1: { name: "E1 \xB7 cost of mechanisms", figs: ["F1 \xB7 Read, write and historical-query latency", "F5 \xB7 Write and space amplification"] },
+  E2: { name: "E2 \xB7 erasure fraction", figs: ["F2 \xB7 Managed-file latency at 5% erased", "F3 \xB7 Managed-file latency against erasure fraction"] },
+  E3: { name: "E3 \xB7 deadline and budget", figs: ["F4 \xB7 Managed-file latency against budget B"] },
+  E4: { name: "E4 \xB7 data size", figs: ["F8 \xB7 Read p95 against subject count"] },
+  E5: { name: "E5 \xB7 burst against foreground", figs: ["F6 \xB7 Foreground p95 around the burst"] },
+  E6: { name: "E6 \xB7 history and tombstones", figs: ["F7 \xB7 Historical-query latency against versions per record"] }
+};
+function Figure({ exp, idx, cfgs }) {
+  const sel = (arr) => arr.filter((s) => cfgs.includes(s.k));
+  if (exp === "E1") return /* @__PURE__ */ React.createElement(BarChart, { cfgs, idx });
+  if (exp === "E2" && idx === 0) {
+    const cv = { C: [0, 6, 12, 20, 30, 40], D: [0, 4, 8, 14, 22, 30] }, ys = [0, 0, 0.4, 0.85, 0.98, 1];
+    const s = sel(Object.keys(cv).map((k) => ({ k, pts: cv[k].map((x, i) => [x, ys[i]]) })));
+    return /* @__PURE__ */ React.createElement(LineChart, { series: s, xDomain: [0, 40], xTicks: [0, 10, 20, 30, 40].map((v) => ({ v, l: v })), yMax: 1, yTicks: [0, 0.5, 1], xLabel: "managed-file latency (s)", yLabel: "fraction of requests done" });
+  }
+  if (exp === "E2") {
+    const f = [0.1, 1, 5, 10], v = { C: [8, 12, 30, 52], D: [6, 9, 22, 38] };
+    return /* @__PURE__ */ React.createElement(LineChart, { cat: 4, series: sel(Object.keys(v).map((k) => ({ k, pts: v[k].map((y, i) => [i, y]) }))), xTicks: f.map((x) => x + "%"), yMax: 60, yTicks: [0, 30, 60], xLabel: "fraction of subjects erased", yLabel: "managed-file latency (s)" });
+  }
+  const defs = {
+    E3: [["budget B (concurrent jobs)", [1, 2, 4], "managed-file latency (s)", 60, [0, 30, 60], { C: [48, 30, 19], D: [40, 24, 15] }]],
+    E4: [["subjects", ["1,000", "10,000", "100,000"], "p95 read (ms)", 12, [0, 6, 12], { A: [1.8, 2.2, 3], B: [2.1, 2.8, 3.9], C: [2.5, 3.5, 5.4], D: [2.7, 3.9, 6] }]],
+    E5: [["seconds from burst start", ["-2", "-1", "0", "1", "2", "3"], "foreground p95 (ms)", 24, [0, 12, 24], { A: [2.3, 2.3, 2.4, 2.4, 2.5, 2.4], B: [2.9, 3, 3.4, 4, 3.3, 3], C: [3.4, 3.6, 9, 18, 8, 4.2], D: [3.1, 3.3, 6.9, 12.5, 6.1, 3.6] }]],
+    E6: [["versions per record", ["1", "4", "16"], "historical-query p95 (ms)", 12, [0, 6, 12], { A: [2, 2.6, 3.6], B: [2.4, 3.1, 4.4], C: [2.8, 3.8, 6.1], D: [3, 4.2, 7] }]]
+  };
+  const d = defs[exp][idx];
+  if (!d) return null;
+  return /* @__PURE__ */ React.createElement(LineChart, { cat: d[1].length, series: sel(Object.keys(d[5]).map((k) => ({ k, pts: d[5][k].map((y, i) => [i, y]) }))), xTicks: d[1].map(String), yMax: d[3], yTicks: d[4], xLabel: d[0], yLabel: d[2] });
+}
+const Chip = ({ kind = "plain", children }) => /* @__PURE__ */ React.createElement("span", { className: "chip " + kind }, children);
+const Key = ({ gone }) => /* @__PURE__ */ React.createElement("svg", { className: "keyicon" + (gone ? " gone" : ""), width: "22", height: "22", viewBox: "0 0 24 24", fill: "none", stroke: gone ? "var(--red)" : "var(--amber)", strokeWidth: "2", strokeLinecap: "round", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("circle", { cx: "8", cy: "12", r: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M12 12h9M18 12v4M15 12v3" }));
+const shortH = (h) => h.slice(0, 8) + "\u2026" + h.slice(-4);
+function ChainStrip({ audit, chain, vstate }) {
+  const label = { idle: "Not verified yet", verifying: "Verifying\u2026", ok: `Chain intact \xB7 ${audit.length} entries`, bad: "Chain broken" }[vstate];
+  const kind = { idle: "plain", verifying: "amber", ok: "teal", bad: "red" }[vstate];
+  return /* @__PURE__ */ React.createElement("div", { className: "card" }, /* @__PURE__ */ React.createElement("div", { className: "row", style: { justifyContent: "space-between", alignItems: "center", marginBottom: 6 } }, /* @__PURE__ */ React.createElement("h3", { style: { margin: 0 } }, "Audit chain"), /* @__PURE__ */ React.createElement(Chip, { kind }, label)), /* @__PURE__ */ React.createElement("div", { className: "chain", role: "img", "aria-label": `Audit chain of ${audit.length} entries, ${label}` }, audit.map((e, i) => /* @__PURE__ */ React.createElement(React.Fragment, { key: e.seq }, i > 0 && /* @__PURE__ */ React.createElement("span", { className: "lnk " + (chain[i] || "") }), /* @__PURE__ */ React.createElement("span", { className: "blk " + (chain[i] || ""), title: e.event }, e.seq)))));
+}
+function Timeline({ s }) {
+  const { v, k } = s.qd, setV = (x) => s.setQd((o) => ({ ...o, v: x })), setK = (x) => s.setQd((o) => ({ ...o, k: x }));
+  const rec = s.rec, erased = s.er.step >= 3, gone = s.er.step >= 5;
+  const q = { v: toDay(v), k: toDay(k) };
+  const vers = versionsFor(rec, s.stage);
+  const ans = erased ? null : queryRec(vers, q.v, q.k);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Head, { title: "Record timeline", sub: "One rectangle per version of a record. Pick a valid date and a knowledge date to see which version answers." }), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "dv" }, "Valid date (v)"), /* @__PURE__ */ React.createElement("input", { id: "dv", className: "ctl mono", style: { width: 160 }, type: "date", min: "2027-01-01", max: "2027-06-30", value: v, onChange: (e) => e.target.value && setV(e.target.value) })), /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "dk" }, "Knowledge date (k)"), /* @__PURE__ */ React.createElement("input", { id: "dk", className: "ctl mono", style: { width: 160 }, type: "date", min: "2027-01-01", max: "2027-03-20", value: k, onChange: (e) => e.target.value && setK(e.target.value) })), gone ? /* @__PURE__ */ React.createElement("div", { className: "answer red", role: "status" }, /* @__PURE__ */ React.createElement("b", { className: "big" }, "NOT_FOUND"), /* @__PURE__ */ React.createElement("small", null, "The external ID no longer resolves. Token status: ERASED, request 1, erased ", s.er.reqAt, ".")) : erased ? /* @__PURE__ */ React.createElement("div", { className: "answer red", role: "status" }, /* @__PURE__ */ React.createElement("b", { className: "big" }, "ERASED"), /* @__PURE__ */ React.createElement("small", null, "Access was blocked. No value is returned while the key and index entries are removed.")) : ans ? /* @__PURE__ */ React.createElement("div", { className: "answer", role: "status" }, /* @__PURE__ */ React.createElement("b", { className: "big" }, RECORDS[rec].label, " = ", ans.val), /* @__PURE__ */ React.createElement("small", null, "From version ", ans.id, ", valid from ", fmtV(ans.vf), ", recorded ", fmtT(ans.tf))) : /* @__PURE__ */ React.createElement("div", { className: "answer gray", role: "status" }, /* @__PURE__ */ React.createElement("b", { className: "big" }, "No version"), /* @__PURE__ */ React.createElement("small", null, "Nothing was known for valid date ", v, " on ", k, ". Try a later knowledge date."))), /* @__PURE__ */ React.createElement("div", { className: "grid2", style: { gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,420px),1fr))" } }, /* @__PURE__ */ React.createElement("div", { className: "card" }, /* @__PURE__ */ React.createElement(Plot, { vers, q, erased: s.er.step >= 4, erasedOn: s.er.doneAt || s.er.reqAt })), /* @__PURE__ */ React.createElement("div", { className: "card tblwrap" }, /* @__PURE__ */ React.createElement("h3", null, "Versions of ", RECORDS[rec].label, " \xB7 S000001"), erased ? /* @__PURE__ */ React.createElement("p", { className: "muted", style: { margin: 0 } }, "The version list is hidden once access is blocked.") : /* @__PURE__ */ React.createElement("table", { className: "tbl" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Ver"), /* @__PURE__ */ React.createElement("th", null, "Valid (2027)"), /* @__PURE__ */ React.createElement("th", null, "Known (2027)"), /* @__PURE__ */ React.createElement("th", null, "Value"))), /* @__PURE__ */ React.createElement("tbody", null, vers.map((x) => /* @__PURE__ */ React.createElement("tr", { key: x.id, className: ans && ans.id === x.id ? "hl" : "" }, /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, x.id)), /* @__PURE__ */ React.createElement("td", { className: "mono" }, fmtV(x.vf), " \u2192 ", fmtV(x.vt)), /* @__PURE__ */ React.createElement("td", { className: "mono" }, fmtT(x.tf), " \u2192 ", fmtT(x.tt)), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("b", null, x.val)))))), /* @__PURE__ */ React.createElement("p", { className: "muted", style: { fontSize: 13, margin: "12px 0 0" } }, "Read-only screen. Records are created and corrected from the CLI (", /* @__PURE__ */ React.createElement("span", { className: "mono" }, "forgetlsm put"), ", ", /* @__PURE__ */ React.createElement("span", { className: "mono" }, "forgetlsm correct"), ")."))));
+}
+function Erasure({ s }) {
+  const { er, request, cancel, verify, tamper, audit, chain, vstate } = s;
+  const running = er.phase === "running" || er.phase === "completed";
+  const state = { idle: "NONE", postponed: "POSTPONED", running: er.step < 5 ? ["REQUESTED", "AUTHORIZED", "ACCESS_BLOCKED", "KEY_REMOVED", "CLEANUP_PENDING"][Math.max(er.step - 1, 0)] : "CLEANUP_PENDING", completed: "COMPLETED" }[er.phase];
+  const stepName = ["Request", "Authorize", "Block access", "Remove key", "Tombstone", "Cleanup", "File check"];
+  const stSub = (i) => {
+    const st = i + 1;
+    if (st <= er.step) return (er.times[i] || er.reqAt || "").slice(5);
+    if (er.phase === "running" && st === er.step + 1) return st === 6 ? `${er.cleanup} of 5 items` : st === 7 ? "scanning files" : "working";
+    return "waiting";
+  };
+  const cls = (i) => i + 1 <= er.step ? "done" : er.phase === "running" && i + 1 === er.step + 1 ? "now" : "";
+  const kg = er.step >= 4;
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Head, { title: "Erasure panel", sub: "Request an erasure and follow it through the seven steps. The panel shows what the engine reports and never edits records." }), /* @__PURE__ */ React.createElement("div", { className: "card row" }, /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "eid" }, "Subject external ID"), /* @__PURE__ */ React.createElement("input", { id: "eid", className: "ctl mono", style: { width: 200 }, value: "S000001", readOnly: true })), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: request, disabled: er.phase !== "idle" }, "Request erasure"), /* @__PURE__ */ React.createElement("button", { className: "btn", onClick: cancel, disabled: er.phase !== "postponed" }, "Cancel request"), /* @__PURE__ */ React.createElement("div", { style: { flex: "1 1 220px", textAlign: "right" }, className: "muted" }, er.phase === "idle" ? "No open request" : /* @__PURE__ */ React.createElement(React.Fragment, null, "Open request 1 \xB7 attempt 1 \xB7 deadline ", /* @__PURE__ */ React.createElement("span", { className: "mono" }, er.deadline)))), /* @__PURE__ */ React.createElement("div", { className: "grid2", style: { gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,340px),1fr))" } }, /* @__PURE__ */ React.createElement("div", { className: "card" }, /* @__PURE__ */ React.createElement("div", { className: "row", style: { justifyContent: "space-between", alignItems: "center", marginBottom: 8 } }, /* @__PURE__ */ React.createElement("h3", { style: { margin: 0 } }, "Records of S000001"), /* @__PURE__ */ React.createElement("span", { className: "keychip" }, /* @__PURE__ */ React.createElement(Key, { gone: kg }), /* @__PURE__ */ React.createElement(Chip, { kind: kg ? "red" : "amber" }, kg ? "key removed" : "key present"))), /* @__PURE__ */ React.createElement(Plot, { vers: versionsFor("CGPA", s.stage), q: null, erased: er.step >= 4, compact: true, erasedOn: er.reqAt })), /* @__PURE__ */ React.createElement("div", { className: "card", style: er.phase === "postponed" ? { borderColor: "var(--amber)", background: "var(--amberbg)" } : {} }, /* @__PURE__ */ React.createElement("div", { className: "row", style: { alignItems: "center", gap: 10 } }, /* @__PURE__ */ React.createElement("h3", { style: { margin: 0 } }, "Request status"), /* @__PURE__ */ React.createElement(Chip, { kind: er.phase === "completed" ? "teal" : er.phase === "postponed" ? "amber" : er.phase === "idle" ? "plain" : "teal" }, state)), er.phase === "idle" && /* @__PURE__ */ React.createElement("p", { className: "muted", style: { marginTop: 8 } }, "Request an erasure to start. With the clock before 2027-06-30 the request will be postponed because the retention period is still running."), er.phase === "postponed" && /* @__PURE__ */ React.createElement(React.Fragment, null, er.reasons.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.code, className: "reason" }, /* @__PURE__ */ React.createElement("b", null, r.code), " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: "muted" }, r.detail))), /* @__PURE__ */ React.createElement("p", { style: { margin: "10px 0 0", color: "var(--muted)", fontSize: 13 } }, "Keys and reads stay unchanged while postponed. ", er.reasons.some((r) => r.code === "RETENTION_ACTIVE") && !er.reasons.some((r) => r.code === "HOLD_ACTIVE") ? "Next check on 2027-06-30." : "Re-checked when the hold is released.", " In the prototype, use the controls in the sidebar.")), running && /* @__PURE__ */ React.createElement("p", { className: "muted", style: { marginTop: 8 } }, er.phase === "completed" ? `Erasure completed. Managed files hold no trace of the subject. Took ${er.secs} s in this prototype.` : "Access is blocked first, then the key is removed, then cleanup rewrites managed files until a file check finds nothing."))), /* @__PURE__ */ React.createElement("div", { className: "card", id: "progress", "aria-live": "polite" }, /* @__PURE__ */ React.createElement("h3", null, "Progress"), /* @__PURE__ */ React.createElement("div", { className: "steps" }, stepName.map((n, i) => /* @__PURE__ */ React.createElement("div", { key: n, className: "step " + cls(i) }, /* @__PURE__ */ React.createElement("div", { className: "t" }, /* @__PURE__ */ React.createElement("span", { className: "dot" }, i + 1 <= er.step ? "\u2713" : i + 1), n), /* @__PURE__ */ React.createElement("span", { className: "mono muted" }, stSub(i))))), /* @__PURE__ */ React.createElement("div", { className: "row", style: { marginTop: 12, alignItems: "center", gap: 12, flexWrap: "nowrap" } }, /* @__PURE__ */ React.createElement("div", { className: "bar", style: { flex: 1 } }, /* @__PURE__ */ React.createElement("i", { style: { width: (er.step >= 6 ? 100 : er.cleanup / 5 * 100) + "%" } })), /* @__PURE__ */ React.createElement("span", { className: "muted", style: { fontSize: 12, whiteSpace: "nowrap" } }, "cleanup ", Math.min(er.cleanup, 5), " of 5 \xB7 budget B: 1 job at a time"))), /* @__PURE__ */ React.createElement("div", { className: "grid2", style: { gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,340px),1fr))" } }, /* @__PURE__ */ React.createElement("div", { className: "card", id: "filecheck" }, /* @__PURE__ */ React.createElement("h3", null, "Managed-file check"), /* @__PURE__ */ React.createElement("div", { className: "tblwrap" }, /* @__PURE__ */ React.createElement("table", { className: "tbl" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Scan"), /* @__PURE__ */ React.createElement("th", null, "Before cleanup"), /* @__PURE__ */ React.createElement("th", null, "After cleanup"))), /* @__PURE__ */ React.createElement("tbody", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "SST files, token hits"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, er.step >= 4 || er.phase === "completed" ? 7 : "\u2014"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, er.step >= 7 ? 0 : er.step >= 4 ? "pending" : "\u2014")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "WAL, token hits"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, er.step >= 4 || er.phase === "completed" ? 3 : "\u2014"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, er.step >= 7 ? 0 : er.step >= 4 ? "pending" : "\u2014"))))), /* @__PURE__ */ React.createElement("p", { style: { margin: "12px 0 0", fontSize: 13 } }, "Access removal: ", /* @__PURE__ */ React.createElement("b", { className: "mono" }, er.step >= 3 ? "1.8 ms" : "\u2014"), " \xB7 File erasure: ", /* @__PURE__ */ React.createElement("b", { className: "mono" }, er.step >= 7 ? er.secs + " s" : "\u2014"))), /* @__PURE__ */ React.createElement("div", { className: "card", id: "audit" }, /* @__PURE__ */ React.createElement("div", { className: "row", style: { alignItems: "center", marginBottom: 8, gap: 10 } }, /* @__PURE__ */ React.createElement("h3", { style: { margin: 0 } }, "Audit log"), /* @__PURE__ */ React.createElement("button", { className: "btn sm", onClick: verify, disabled: vstate === "verifying" }, "Verify log"), /* @__PURE__ */ React.createElement("button", { className: "btn sm", onClick: tamper, title: "Prototype only: changes one byte of entry 3" }, "Flip a byte"), vstate === "ok" && /* @__PURE__ */ React.createElement(Chip, { kind: "teal" }, "OK"), vstate === "bad" && /* @__PURE__ */ React.createElement(Chip, { kind: "red" }, "HASH_MISMATCH at seq ", s.badSeq)), /* @__PURE__ */ React.createElement("div", { className: "tblwrap", style: { maxHeight: 250, overflowY: "auto" } }, /* @__PURE__ */ React.createElement("table", { className: "tbl" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Seq"), /* @__PURE__ */ React.createElement("th", null, "Time"), /* @__PURE__ */ React.createElement("th", null, "Event"), /* @__PURE__ */ React.createElement("th", null, "Hash"))), /* @__PURE__ */ React.createElement("tbody", null, audit.slice(-8).map((e) => /* @__PURE__ */ React.createElement("tr", { key: e.seq }, /* @__PURE__ */ React.createElement("td", { className: "mono" }, e.seq), /* @__PURE__ */ React.createElement("td", { className: "mono" }, e.time.slice(5, 10)), /* @__PURE__ */ React.createElement("td", { style: { fontWeight: 500 } }, e.event), /* @__PURE__ */ React.createElement("td", { className: "mono muted" }, shortH(e.hash))))))))), /* @__PURE__ */ React.createElement(ChainStrip, { audit, chain, vstate }));
+}
+function Results() {
+  const [exp, setExp] = useState("E2");
+  const [cfgs, setCfgs] = useState(["A", "B", "C", "D"]);
+  const e = EXPS[exp];
+  const tog = (c) => setCfgs((x) => x.includes(c) ? x.length > 1 ? x.filter((y) => y !== c) : x : [...x, c].sort());
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Head, { title: "Results", sub: "Figures and tables from the benchmark runs, read from the results folder and the PostgreSQL catalogue.", extra: /* @__PURE__ */ React.createElement(Chip, { kind: "amber" }, "Sample data, not measured") }), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "exp" }, "Experiment"), /* @__PURE__ */ React.createElement("select", { id: "exp", className: "ctl", style: { width: 280 }, value: exp, onChange: (x) => setExp(x.target.value) }, Object.entries(EXPS).map(([k, v]) => /* @__PURE__ */ React.createElement("option", { key: k, value: k }, v.name)))), /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("span", { className: "lbl" }, "Configurations"), /* @__PURE__ */ React.createElement("div", { className: "legend", style: { height: 36 } }, ["A", "B", "C", "D"].map((c) => /* @__PURE__ */ React.createElement("label", { key: c, className: "cfg" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: cfgs.includes(c), onChange: () => tog(c) }), /* @__PURE__ */ React.createElement("span", { className: "sw", style: { background: CFG[c], marginRight: 0 } }), c)))), /* @__PURE__ */ React.createElement("div", { style: { flex: "1 1 200px", textAlign: "right" }, className: "muted" }, "Run ", /* @__PURE__ */ React.createElement("span", { className: "mono" }, exp.toLowerCase(), "-run3"), " \xB7 3 runs \xB7 median and min\u2013max")), /* @__PURE__ */ React.createElement("div", { className: "grid2" }, e.figs.map((f, i) => /* @__PURE__ */ React.createElement("div", { className: "card", key: f }, /* @__PURE__ */ React.createElement("h3", null, f), /* @__PURE__ */ React.createElement(Figure, { exp, idx: i, cfgs })))), /* @__PURE__ */ React.createElement("div", { className: "grid2" }, /* @__PURE__ */ React.createElement("div", { className: "card tblwrap" }, /* @__PURE__ */ React.createElement("h3", null, "Erasure latency"), /* @__PURE__ */ React.createElement("table", { className: "tbl" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Config"), /* @__PURE__ */ React.createElement("th", null, "Access removal"), /* @__PURE__ */ React.createElement("th", null, "File erasure"))), /* @__PURE__ */ React.createElement("tbody", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "A"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "not supported"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "not supported")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "B"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.9 ms"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "not guaranteed")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "C"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "2.1 ms"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "42 s")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "D"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.8 ms"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "27 s"))))), /* @__PURE__ */ React.createElement("div", { className: "card tblwrap" }, /* @__PURE__ */ React.createElement("h3", null, "Overhead against config A"), /* @__PURE__ */ React.createElement("table", { className: "tbl" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "Config"), /* @__PURE__ */ React.createElement("th", null, "Read"), /* @__PURE__ */ React.createElement("th", null, "Write"), /* @__PURE__ */ React.createElement("th", null, "Space"))), /* @__PURE__ */ React.createElement("tbody", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "A"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.00\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.00\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.00\xD7")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "B"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.14\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.22\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.08\xD7")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "C"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.31\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.45\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.19\xD7")), /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("td", null, "D"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.36\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.52\xD7"), /* @__PURE__ */ React.createElement("td", { className: "mono" }, "1.25\xD7")))))), /* @__PURE__ */ React.createElement("p", { className: "muted", style: { fontSize: 12, margin: 0 } }, "Curves and numbers here are invented to show the layout. The real screen reads CSV files written by fl_bench."));
+}
+function Spec() {
+  const T = ({ h, rows }) => /* @__PURE__ */ React.createElement("div", { className: "card tblwrap" }, /* @__PURE__ */ React.createElement("table", { className: "tbl" }, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, h.map((x) => /* @__PURE__ */ React.createElement("th", { key: x }, x)))), /* @__PURE__ */ React.createElement("tbody", null, rows.map((r, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, r.map((c, j) => /* @__PURE__ */ React.createElement("td", { key: j, className: j === 0 ? "mono" : "" }, c)))))));
+  return /* @__PURE__ */ React.createElement("div", { className: "spec", style: { display: "flex", flexDirection: "column", gap: 20 } }, /* @__PURE__ */ React.createElement(Head, { title: "UI build spec", sub: "What gets built for the UI phase. Everything on the other screens in this prototype is the visual target." }), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", null, "Stack"), /* @__PURE__ */ React.createElement(T, { h: ["Layer", "Choice", "Why"], rows: [
+    ["Framework", "React 18 + TypeScript + Vite", "Fast dev loop, strong typing for the engine protocol"],
+    ["Plot and charts", "SVG written in React, d3-scale and d3-array for maths", "The bitemporal plot is custom; no charting library fits"],
+    ["Animation", "Framer Motion for steps and panels, canvas for the hex dissolve", "Respects prefers-reduced-motion"],
+    ["Styling", "CSS variables, no UI kit", "Tokens in this prototype carry over unchanged"],
+    ["Bridge", "FastAPI (Python) spawning `forgetlsm serve`", "Browsers cannot read stdin/stdout; keeps the engine untouched"],
+    ["Tests", "Vitest for logic, Playwright for the three screens", "Screens checked against the live engine"]
+  ] })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", null, "Screens and routes"), /* @__PURE__ */ React.createElement(T, { h: ["Route", "Screen", "Reads", "Writes"], rows: [
+    ["#timeline", "Record timeline", "versions, query(v,k)", "none"],
+    ["#erasure", "Erasure panel", "request state, file check, audit log", "request erasure, cancel, verify log"],
+    ["#results", "Results", "results/*.csv, catalogue", "none"]
+  ] })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", null, "Components"), /* @__PURE__ */ React.createElement(T, { h: ["Component", "Used on", "Notes"], rows: [
+    ["AppShell, Sidebar, StatusChips", "all", "Config, engine connection, clock"],
+    ["Strata backdrop", "all", "Decorative, aria-hidden, static"],
+    ["BitemporalPlot", "Timeline, Erasure", "SVG rectangles, crosshair, hex dissolve canvas on erase"],
+    ["DateField, AnswerCard, VersionTable", "Timeline", "Half-open interval logic lives in the engine, not the UI"],
+    ["RequestForm, Stepper, ProgressBar", "Erasure", "Seven steps, step 6 shows cleanup items"],
+    ["PostponementCard, FileCheckTable", "Erasure", "Reasons listed one per row"],
+    ["AuditTable, ChainStrip, VerifyButton", "Erasure, all", "Blocks light up in order; a bad link breaks red"],
+    ["PresenterBar", "all", "Ten steps, talking point, command to copy, arrow-key control"],
+    ["ExperimentPicker, ConfigToggles, LineChart, BarChart, ResultTable", "Results", "Same card for F1 to F8"]
+  ] })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", null, "Bridge API"), /* @__PURE__ */ React.createElement(T, { h: ["Call", "Engine command"], rows: [
+    ["GET /api/state?subject=", "status"],
+    ["GET /api/query?subject=&record=&v=&k=", "query"],
+    ["POST /api/erasure", "erase request"],
+    ["DELETE /api/erasure/:id", "erase cancel"],
+    ["POST /api/verify", "verify-log"],
+    ["POST /api/demo/:n", "runs demo step n against the real engine"],
+    ["WS /api/events", "state-change events from serve mode"],
+    ["GET /api/results/:experiment", "reads CSV files"]
+  ] })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h2", null, "Decisions to confirm"), /* @__PURE__ */ React.createElement("p", null, "1. The UI is a presentation console. Presenter mode runs the ten demo steps with one click each and shows the matching CLI command. The CLI stays the real interface and the fallback if the UI fails on the day."), /* @__PURE__ */ React.createElement("p", null, "2. Strata backdrop and hex dissolve are the one memorable visual. Everything else stays quiet."), /* @__PURE__ */ React.createElement("p", null, "3. Results screen is cut first if time runs short. Presenter mode is not: it is how the project gets demonstrated.")));
+}
+function Head({ title, sub, extra }) {
+  return /* @__PURE__ */ React.createElement("div", { className: "head" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", null, title), /* @__PURE__ */ React.createElement("p", null, sub)), /* @__PURE__ */ React.createElement("div", { className: "chips" }, /* @__PURE__ */ React.createElement(Chip, null, "Config D"), /* @__PURE__ */ React.createElement(Chip, { kind: "teal" }, "Engine connected (prototype)"), extra));
+}
+function PresenterBar({ demo, DEMO, busy, out, next, restart, end }) {
+  const cur = demo >= 0 ? DEMO[demo] : null, last = demo === DEMO.length - 1;
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    try {
+      navigator.clipboard.writeText(cur.cmd).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+      }, () => {
+      });
+    } catch (e) {
+    }
+  };
+  return /* @__PURE__ */ React.createElement("div", { className: "pbar", role: "region", "aria-label": "Presenter" }, /* @__PURE__ */ React.createElement("div", { className: "pdots", "aria-hidden": "true" }, DEMO.map((d, i) => /* @__PURE__ */ React.createElement("i", { key: i, className: i < demo ? "done" : i === demo ? "cur" : "" }))), /* @__PURE__ */ React.createElement("div", { className: "pbody" }, /* @__PURE__ */ React.createElement("div", { className: "ptext" }, cur ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "ptitle" }, /* @__PURE__ */ React.createElement("span", { className: "muted" }, "Step ", demo + 1, " of ", DEMO.length), " ", cur.t), /* @__PURE__ */ React.createElement("p", null, cur.say), /* @__PURE__ */ React.createElement("div", { className: "pcmd" }, /* @__PURE__ */ React.createElement("code", null, cur.cmd), /* @__PURE__ */ React.createElement("button", { className: "btn sm", onClick: copy }, copied ? "Copied" : "Copy command")), out && /* @__PURE__ */ React.createElement("pre", { className: "pout" }, out)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "ptitle" }, "Presenter mode"), /* @__PURE__ */ React.createElement("p", null, "Ten steps from first insert to verified erasure. Press Start, then Next step, or use the right arrow key. Escape exits."))), /* @__PURE__ */ React.createElement("div", { className: "pbtns" }, /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: next, disabled: busy || last }, demo < 0 ? "Start" : busy ? "Working\u2026" : last ? "Done" : "Next step"), /* @__PURE__ */ React.createElement("button", { className: "btn", onClick: restart }, "Restart"), /* @__PURE__ */ React.createElement("button", { className: "btn", onClick: end }, "Exit"))));
+}
+const CLOCKS = ["2027-01-01", "2027-03-10", "2027-03-15", "2027-06-01", "2027-06-30", "2027-07-01"];
+const INIT = { phase: "idle", step: 0, cleanup: 0, reasons: [], times: [], reqAt: null, doneAt: null, deadline: null, secs: null };
+function App() {
+  const [route, setRoute] = useState((location.hash || "#timeline").slice(1));
+  useEffect(() => {
+    const f = () => setRoute((location.hash || "#timeline").slice(1));
+    addEventListener("hashchange", f);
+    return () => removeEventListener("hashchange", f);
+  }, []);
+  const [clock, setClock] = useState("2027-03-15"), [hold, setHold] = useState(false), [rec, setRec] = useState("CGPA");
+  const [er, setEr] = useState(INIT);
+  const [stage, setStage] = useState(2), [qd, setQd] = useState({ v: "2027-03-05", k: "2027-03-11" }), [demo, setDemo] = useState(null), [busy, setBusy] = useState(false), [out, setOut] = useState("");
+  const [audit, setAudit] = useState([]), auditRef = useRef([]);
+  const [chain, setChain] = useState([]), [vstate, setVstate] = useState("idle"), [badSeq, setBadSeq] = useState(null);
+  const run = useRef(0), clockRef = useRef(clock), tick = useRef(0);
+  clockRef.current = clock;
+  useEffect(() => {
+    seedAudit().then((a) => {
+      auditRef.current = a;
+      setAudit(a);
+    });
+  }, []);
+  const addAudit = useCallback(async (event, token = "S000001") => {
+    const list = auditRef.current, prev = list.length ? list[list.length - 1].hash : GENESIS;
+    tick.current += 1;
+    const time = `${clockRef.current} 00:00:00.${String(tick.current).padStart(6, "0")}`;
+    const e = await makeEntry(prev, list.length + 1, time, event, token);
+    auditRef.current = [...list, e];
+    setAudit(auditRef.current);
+    setVstate("idle");
+    setChain([]);
+    return "+" + tick.current + "\xB5s";
+  }, []);
+  const reasonsFor = (c, h) => {
+    const r = [];
+    if (toDay(c) < toDay("2027-06-30")) r.push({ code: "RETENTION_ACTIVE", detail: "CGPA \xB7 retained until 2027-06-30" });
+    if (toDay(c) < toDay("2027-03-31")) r.push({ code: "RETENTION_ACTIVE", detail: "Advisory note \xB7 retained until 2027-03-31" });
+    if (h) r.push({ code: "HOLD_ACTIVE", detail: "hold h-1 \xB7 scope SUBJECT" });
+    return r;
+  };
+  const begin = useCallback(async (skip) => {
+    const id = ++run.current, ok = () => run.current === id, t0 = performance.now();
+    const day = clockRef.current, dl = fromDay(toDay(day) + 7);
+    setEr((s2) => ({ ...s2, phase: "running", step: 0, cleanup: 0, reasons: [], times: [], reqAt: day, deadline: dl }));
+    const seq = [["ERASURE_REQUESTED"], ["ERASURE_AUTHORIZED"], ["ACCESS_BLOCKED"], ["KEY_REMOVED"], ["TOMBSTONED", "CLEANUP_QUEUED"]];
+    const times = [];
+    for (let i = 0; i < seq.length; i++) {
+      await sleep(i < skip ? 350 : 800);
+      if (!ok()) return;
+      let t = "+0\xB5s";
+      if (i >= skip) {
+        for (const ev of seq[i]) t = await addAudit(ev);
+      }
+      times.push(day + " " + t);
+      setEr((s2) => ({ ...s2, step: i + 1, times: [...times] }));
+    }
+    await addAudit("CLEANUP_STARTED");
+    for (let c = 1; c <= 5; c++) {
+      await sleep(800);
+      if (!ok()) return;
+      setEr((s2) => ({ ...s2, cleanup: c }));
+    }
+    times.push(day + " +0\xB5s");
+    setEr((s2) => ({ ...s2, step: 6, times: [...times] }));
+    await sleep(1100);
+    if (!ok()) return;
+    const t7 = await addAudit("CLEANUP_COMPLETED");
+    times.push(day + " " + t7);
+    setEr((s2) => ({ ...s2, step: 7, phase: "completed", times: [...times], doneAt: day, secs: ((performance.now() - t0) / 1e3).toFixed(1) }));
+  }, [addAudit]);
+  const request = async () => {
+    const r = reasonsFor(clock, hold);
+    await addAudit("ERASURE_REQUESTED");
+    if (!r.length) {
+      begin(1);
+      return;
+    }
+    await addAudit("ERASURE_POSTPONED");
+    setEr({ ...INIT, phase: "postponed", reasons: r, reqAt: clock, deadline: fromDay(toDay(clock) + 7) });
+  };
+  useEffect(() => {
+    if (er.phase !== "postponed") return;
+    const r = reasonsFor(clock, hold);
+    if (r.length === 0) {
+      addAudit("ERASURE_AUTHORIZED").then(() => begin(2));
+    } else setEr((s2) => ({ ...s2, reasons: r }));
+  }, [clock, hold]);
+  const cancel = async () => {
+    setEr(INIT);
+  };
+  const toggleHold = async (v) => {
+    await addAudit(v ? "HOLD_PLACED" : "HOLD_RELEASED");
+    setHold(v);
+  };
+  const reset = () => {
+    run.current++;
+    setEr(INIT);
+    setHold(false);
+    setClock("2027-03-15");
+    tick.current = 0;
+    seedAudit().then((a) => {
+      auditRef.current = a;
+      setAudit(a);
+      setChain([]);
+      setVstate("idle");
+    });
+  };
+  const verify = async () => {
+    setVstate("verifying");
+    setBadSeq(null);
+    const list = auditRef.current;
+    let prev = GENESIS;
+    const st = [];
+    for (let i = 0; i < list.length; i++) {
+      const h = await sha(entryText(prev, list[i]));
+      if (!reduced()) await sleep(Math.max(60, Math.min(160, 1400 / list.length)));
+      if (h !== list[i].hash) {
+        st[i] = "bad";
+        setChain([...st]);
+        setBadSeq(list[i].seq);
+        setVstate("bad");
+        return;
+      }
+      st[i] = "ok";
+      setChain([...st]);
+      prev = list[i].hash;
+    }
+    setVstate("ok");
+  };
+  const tamper = () => {
+    const l = [...auditRef.current];
+    if (l.length < 3) return;
+    const e = { ...l[2] };
+    e.event = String.fromCharCode(e.event.charCodeAt(0) ^ 1) + e.event.slice(1);
+    l[2] = e;
+    auditRef.current = l;
+    setAudit(l);
+    setChain([]);
+    setVstate("idle");
+  };
+  const erRef = useRef(er);
+  erRef.current = er;
+  const go = (r, id) => {
+    location.hash = r;
+    setTimeout(() => {
+      const el = id && document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "start" });
+      else window.scrollTo({ top: 0, behavior: reduced() ? "auto" : "smooth" });
+    }, 350);
+  };
+  const requestRef = useRef(), verifyRef = useRef(), toggleHoldRef = useRef();
+  const DEMO = [
+    { t: "Insert two records", cmd: 'forgetlsm insert S000001 CGPA 9.2 --valid-from 2027-01-01 --retention-until 2027-06-30 && forgetlsm insert S000001 NOTE "Meet advisor" --retention-until 2027-03-31', say: "One student, two records, each with a retention date. Every write is stamped with when it is valid and when the database learned it.", act: async () => {
+      setClock("2027-01-01");
+      setStage(1);
+      setQd({ v: "2027-02-01", k: "2027-03-06" });
+      go("timeline");
+    } },
+    { t: "Correct the CGPA", cmd: "forgetlsm clock advance 68 && forgetlsm correct S000001 CGPA 9.5 --valid-from 2027-03-01", say: "A correction never overwrites. The old answer is closed and two new versions appear. That is the three rectangles.", act: async () => {
+      setClock("2027-03-10");
+      setStage(2);
+      go("timeline");
+    } },
+    { t: "Ask two ways", cmd: "forgetlsm read --mode bitemporal S000001 CGPA --valid 2027-03-05 --known 2027-03-06   # then --known 2027-03-11", say: "Known as of March 6 the answer is 9.2, because the correction did not exist yet. Known as of March 11 it is 9.5. History stays answerable.", act: async () => {
+      setQd({ v: "2027-03-05", k: "2027-03-06" });
+      go("timeline");
+      await sleep(2600);
+      setQd({ v: "2027-03-05", k: "2027-03-11" });
+    } },
+    { t: "Request erasure too early", cmd: "forgetlsm clock advance 5 && forgetlsm erase request S000001", say: "Both records are still in retention, so the request is postponed. The panel names each blocker and the day it will be checked again.", act: async () => {
+      setClock("2027-03-15");
+      go("erasure");
+      await sleep(300);
+      await requestRef.current();
+    } },
+    { t: "Place a hold and advance time", cmd: "forgetlsm clock advance 78 && forgetlsm hold place S000001 --scope SUBJECT && forgetlsm clock advance 30", say: "Retention ends on June 30, but a legal hold keeps the request postponed. The reason changes to HOLD_ACTIVE.", act: async () => {
+      go("erasure", "progress");
+      setClock("2027-06-01");
+      await sleep(700);
+      await toggleHoldRef.current(true);
+      await sleep(900);
+      setClock("2027-07-01");
+    } },
+    { t: "Release the hold", cmd: "forgetlsm hold release H1", say: "Nothing blocks it now. The request is authorised and access is blocked in the same instant, then the key is removed and the data dissolves.", act: async () => {
+      go("erasure", "progress");
+      await toggleHoldRef.current(false);
+    } },
+    { t: "Read it again", cmd: "forgetlsm read --mode bitemporal S000001 CGPA ... ; forgetlsm token-status 7f3a\u2026c901 ; forgetlsm correct S000001 CGPA 9.9 ...", say: "The external ID no longer resolves, so the same query that returned 9.5 now finds nothing. Only the pseudonymous token still answers: ERASED, with the request and time.", act: async () => {
+      go("timeline");
+      setOut("$ forgetlsm read ... S000001 CGPA --known 2027-03-11\nNOT_FOUND\n$ forgetlsm token-status 7f3a\u2026c901\nERASED  request 1  erased_at 2027-07-01\n$ forgetlsm correct S000001 CGPA 9.9 ...\nNOT_FOUND\n(engine restarted: same answers)");
+    } },
+    { t: "Show the key directory", cmd: "ls keys/", say: "Before the request there was one key file for this student. Now the directory is empty, so any bytes left in the database are unreadable.", act: async () => {
+      go("erasure", "progress");
+      setOut("before (step 4):  7f3a9c1e5b2d4a60c1e8f3b7a2d94c01\nnow:              (empty)");
+    } },
+    { t: "Check the managed files", cmd: "forgetlsm inspect-files 7f3a\u2026c901", say: "Cleanup rewrites the files until the scan finds the token nowhere. Hits go from a positive number to zero and only then does the request complete.", act: async () => {
+      go("erasure", "filecheck");
+      setOut("before cleanup:  SST hits 7, WAL hits 3\nafter cleanup:   SST hits 0, WAL hits 0\nstate: COMPLETED");
+    } },
+    { t: "Verify the audit log", cmd: "forgetlsm verify-log   # then flip one byte in the log file and run it again", say: "Every step of the procedure is in a hash chain. Change one byte and the check names the exact entry that broke.", act: async () => {
+      go("erasure", "audit");
+      await verifyRef.current();
+      await sleep(900);
+      tamper();
+      await sleep(300);
+      await verifyRef.current();
+    } }
+  ];
+  const stepDemo = async (n) => {
+    if (busy || n >= DEMO.length) return;
+    setBusy(true);
+    setDemo(n);
+    setOut("");
+    try {
+      await DEMO[n].act();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const startDemo = () => {
+    setDemo(-1);
+    setBusy(false);
+    reset();
+    setClock("2027-01-01");
+    setStage(0);
+    setQd({ v: "2027-02-01", k: "2027-03-06" });
+    setOut("");
+    go("timeline");
+  };
+  const endDemo = () => {
+    setDemo(null);
+    setStage(2);
+    setOut("");
+  };
+  useEffect(() => {
+    if (demo === null) return;
+    const f = (e) => {
+      if (e.target.closest && e.target.closest("input,select,textarea")) return;
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const w = erRef.current.phase === "running" && erRef.current.step < 7;
+        if (!w) stepDemo(demo + 1);
+      }
+      if (e.key === "Escape") endDemo();
+    };
+    addEventListener("keydown", f);
+    return () => removeEventListener("keydown", f);
+  });
+  requestRef.current = request;
+  verifyRef.current = verify;
+  toggleHoldRef.current = toggleHold;
+  const s = { stage, qd, setQd, rec, er, request, cancel, verify, tamper, audit, chain, vstate, badSeq };
+  const nav = [["timeline", "Record timeline"], ["erasure", "Erasure panel"], ["results", "Results"], ["ui-spec", "UI build spec"]];
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Backdrop, null), /* @__PURE__ */ React.createElement("div", { className: "app" + (demo !== null ? " presenting" : "") }, /* @__PURE__ */ React.createElement("aside", { className: "side" }, /* @__PURE__ */ React.createElement("div", { className: "brand" }, /* @__PURE__ */ React.createElement("svg", { width: "30", height: "30", viewBox: "0 0 30 30", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("rect", { x: "3", y: "4", width: "24", height: "5", rx: "1.5", fill: "none", stroke: "#5d7487" }), /* @__PURE__ */ React.createElement("rect", { x: "3", y: "12", width: "17", height: "5", rx: "1.5", fill: "#34c3b3", fillOpacity: ".25", stroke: "#34c3b3" }), /* @__PURE__ */ React.createElement("rect", { x: "3", y: "20", width: "24", height: "5", rx: "1.5", fill: "none", stroke: "#5d7487", strokeDasharray: "3 2" })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("b", null, "ForgetLSM"), /* @__PURE__ */ React.createElement("span", null, "Erasure-aware bitemporal store"))), /* @__PURE__ */ React.createElement("nav", { className: "nav", "aria-label": "Screens" }, nav.map(([r, l]) => /* @__PURE__ */ React.createElement("a", { key: r, href: "#" + r, "aria-current": route === r ? "page" : void 0 }, l))), /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "sub" }, "Subject"), /* @__PURE__ */ React.createElement("select", { id: "sub", className: "ctl mono" }, /* @__PURE__ */ React.createElement("option", null, "S000001"))), /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "rec" }, "Record"), /* @__PURE__ */ React.createElement("select", { id: "rec", className: "ctl", value: rec, onChange: (e) => setRec(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "CGPA" }, "CGPA"), /* @__PURE__ */ React.createElement("option", { value: "NOTE" }, "Advisory note"))), /* @__PURE__ */ React.createElement("div", { className: "clockbox" }, /* @__PURE__ */ React.createElement("span", { className: "lbl" }, "Simulated clock"), /* @__PURE__ */ React.createElement("span", { className: "mono" }, clock)), /* @__PURE__ */ React.createElement("div", { className: "proto" }, /* @__PURE__ */ React.createElement("h4", null, "Prototype controls"), /* @__PURE__ */ React.createElement("p", null, "In the real tool these are CLI commands. They are here so you can try every state."), /* @__PURE__ */ React.createElement("div", { className: "field" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "clk" }, "Clock"), /* @__PURE__ */ React.createElement("select", { id: "clk", className: "ctl mono", value: clock, onChange: (e) => setClock(e.target.value) }, CLOCKS.map((c) => /* @__PURE__ */ React.createElement("option", { key: c }, c)))), /* @__PURE__ */ React.createElement("label", { className: "chk" }, /* @__PURE__ */ React.createElement("input", { id: "hold", type: "checkbox", checked: hold, onChange: (e) => toggleHold(e.target.checked) }), "Legal hold on subject"), /* @__PURE__ */ React.createElement("button", { className: "btn sm", onClick: reset }, "Reset demo")), /* @__PURE__ */ React.createElement("button", { className: "btn primary", onClick: startDemo, disabled: demo !== null }, "Start presenter mode"), /* @__PURE__ */ React.createElement("div", { className: "team" }, "RVCE \xB7 DBMS Lab CD252IA", /* @__PURE__ */ React.createElement("br", null), "Sashank T \xB7 Sathvik K Y")), /* @__PURE__ */ React.createElement("main", { className: "main" }, route === "erasure" ? /* @__PURE__ */ React.createElement(Erasure, { s }) : route === "results" ? /* @__PURE__ */ React.createElement(Results, null) : route === "ui-spec" ? /* @__PURE__ */ React.createElement(Spec, null) : /* @__PURE__ */ React.createElement(Timeline, { s }), (route === "timeline" || route === "results") && /* @__PURE__ */ React.createElement(ChainStrip, { audit, chain, vstate }))), demo !== null && /* @__PURE__ */ React.createElement(PresenterBar, { demo, DEMO, busy: busy || er.phase === "running" && er.step < 7, out, next: () => stepDemo(demo + 1), restart: startDemo, end: endDemo }));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(/* @__PURE__ */ React.createElement(App, null));
+
+</script>
