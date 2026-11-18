@@ -153,7 +153,9 @@ TEST(TxTimeSource, StrictlyIncreasingOverManyCalls) {
   TxTimeSource tx(clock);
   TxTime prev = tx.next();
   for (int i = 0; i < 10000; ++i) {
-    if (i % 7 == 0) ASSERT_TRUE(clock.set_day(20819 + (i % 5)).ok());  // forwards and backwards
+    if (i % 7 == 0) {  // forwards and backwards
+      ASSERT_TRUE(clock.set_day(20819 + (i % 5)).ok());
+    }
     TxTime t = tx.next();
     ASSERT_GT(t, prev);
     prev = t;
