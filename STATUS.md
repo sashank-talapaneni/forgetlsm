@@ -78,3 +78,4 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 
 ## Full T4 progress (runs 1-200, one SIGKILL crash child each; one line per batch, appended by scripts/t4_batches.sh)
 - T4 runs 1-20: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 1-20: 0 failed; 20 killed (3 by timer), in-flight op present in 8; 2.0 s
+- T4 runs 21-40: PASSED in 2 s, FL_JOBS=3, 2026-11-19. T4 runs 21-40: 0 failed; 20 killed (4 by timer), in-flight op present in 6; 1.9 s
