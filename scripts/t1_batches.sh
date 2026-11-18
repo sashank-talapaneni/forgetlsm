@@ -10,12 +10,13 @@
 #   - CPU package above HOT_C (90 C): wait until it is below COOL_C (75 C).
 # Both are checked every 10 s and rechecked together before the batch starts.
 # The guard acts between batches only; a running batch is not paused.
+# Default 3 threads x 3 seeds: the session runs under a 3-CPU quota (set on purpose).
 #
-#   FL_JOBS=6 BATCH=6 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &
+#   FL_JOBS=3 BATCH=3 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &
 set -u
 cd "$(dirname "$0")/.."
-BATCH=${BATCH:-6}
-export FL_JOBS=${FL_JOBS:-6}
+BATCH=${BATCH:-3}
+export FL_JOBS=${FL_JOBS:-3}
 HOT_C=${HOT_C:-90}
 COOL_C=${COOL_C:-75}
 AC_FILE=${AC_FILE:-/sys/class/power_supply/AC0/online}
