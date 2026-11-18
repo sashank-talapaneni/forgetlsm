@@ -1,9 +1,9 @@
 # ForgetLSM top-level targets. `make test` is the everyday command.
 BUILD_DIR ?= build
-# Parallel jobs for make/ninja and ctest. Default min(6, nproc): the laptop
-# shuts down from heat with all 22 threads. Override: FL_JOBS=4 make test
-NPROC := $(shell nproc 2>/dev/null || echo 1)
-FL_JOBS ?= $(shell [ $(NPROC) -lt 6 ] && echo $(NPROC) || echo 6)
+# Parallel jobs for make/ninja, ctest and test threads. Default 3: the laptop
+# shuts down from heat with all 22 threads, and the session has a 3-CPU quota.
+# Override: FL_JOBS=2 make test
+FL_JOBS ?= 3
 export FL_JOBS
 GENERATOR := $(shell command -v ninja >/dev/null 2>&1 && echo Ninja || echo "Unix Makefiles")
 
@@ -18,9 +18,9 @@ build: rocksdb
 	cmake -S . -B $(BUILD_DIR) -G "$(GENERATOR)" -DFL_WERROR=ON
 	cmake --build $(BUILD_DIR) --parallel $(FL_JOBS)
 
-# Everything except the long T1 profile (label t1_full).
+# Everything except the long T1 profile (label t1_full), under nice -n 10.
 test: build
-	ctest --test-dir $(BUILD_DIR) --output-on-failure -j $(FL_JOBS) -LE t1_full
+	nice -n 10 ctest --test-dir $(BUILD_DIR) --output-on-failure -j $(FL_JOBS) -LE t1_full
 
 # Full T1 differential profile: seeds 1-60 x 10,000 operations (docs/evaluation.md T1 says 1-100;
 # reduced to 1-60 by team decision, docs/decisions.md ADR-7).

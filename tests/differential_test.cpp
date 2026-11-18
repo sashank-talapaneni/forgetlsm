@@ -10,7 +10,7 @@
 //   Full profile  (make t1-full): seeds 1-60, 10,000 ops each (built only with FL_T1_FULL).
 //   (docs/evaluation.md T1 says 1-100; reduced to 1-60 by team decision, docs/decisions.md ADR-7.)
 // Seeds run in parallel threads, each with its own database directory.
-// Thread count = FL_JOBS (default min(6, hardware threads)); the laptop overheats at 22.
+// Thread count = FL_JOBS (default 3, test_util.h); the laptop overheats at 22.
 // T1_SEEDS=first-last runs only that part of the full profile (for batched runs);
 // the full profile is complete when every batch of seeds 1-60 has passed.
 #include <gtest/gtest.h>
@@ -192,15 +192,9 @@ class SeedRun {
   SeedResult result_;
 };
 
-// Worker threads: FL_JOBS if set (>= 1), else min(6, hardware threads), never more than seeds.
+// Worker threads: FL_JOBS (default 3, test_util.h), never more than seeds.
 unsigned ThreadCount(std::uint64_t seeds) {
-  unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-  unsigned jobs = std::min(6u, hw);
-  if (const char* env = std::getenv("FL_JOBS")) {
-    long v = std::strtol(env, nullptr, 10);
-    if (v >= 1) jobs = static_cast<unsigned>(v);
-  }
-  return std::max(1u, std::min<unsigned>(jobs, static_cast<unsigned>(seeds)));
+  return std::max(1u, std::min<unsigned>(forgetlsm::testing::FlJobs(), static_cast<unsigned>(seeds)));
 }
 
 // Runs seeds [first, last] in parallel; returns one result per seed, in seed order.

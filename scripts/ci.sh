@@ -2,13 +2,13 @@
 # ForgetLSM CI: fetch/build pinned RocksDB if absent, build with warnings as
 # errors, run every test. Exits non-zero on any failure; prints PASS at the end.
 # Usage: scripts/ci.sh            (BUILD_DIR=... to change the build directory)
-# Parallelism: FL_JOBS jobs for make/ninja and ctest (default min(6, nproc)).
+# Parallelism: FL_JOBS jobs for make/ninja and ctest (default 3; the laptop overheats with more).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 BUILD_DIR="${BUILD_DIR:-build}"
-FL_JOBS="${FL_JOBS:-$(( $(nproc) < 6 ? $(nproc) : 6 ))}"
+FL_JOBS="${FL_JOBS:-3}"
 [[ "$FL_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "ci.sh: FL_JOBS must be a positive integer, got '$FL_JOBS'" >&2; exit 1; }
 export FL_JOBS
 GEN="Unix Makefiles"

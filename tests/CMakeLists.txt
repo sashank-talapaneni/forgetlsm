@@ -10,18 +10,23 @@ include(GoogleTest)
 
 add_executable(forgetlsm_tests
   clock_test.cpp
+  concurrency_test.cpp
   db_test.cpp
   differential_test.cpp
+  failpoint_test.cpp
   keys_test.cpp
   invariants_test.cpp
+  lock_manager_test.cpp
   model_test.cpp
   opgen_test.cpp
   status_test.cpp
+  store_t3_test.cpp
   store_test.cpp
   value_codec_test.cpp
 )
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
-gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60)
+# A deadlock shows up as a timeout instead of a hang.
+gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 600)
 
 # Full T1 profile (seeds 1-60 x 10,000 ops; reduced from 1-100, docs/decisions.md ADR-7). Not part of `make test`: run `make t1-full`.
 add_executable(forgetlsm_t1_full differential_test.cpp)
