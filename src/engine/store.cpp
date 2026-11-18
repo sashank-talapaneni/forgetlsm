@@ -54,7 +54,44 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
   s->options_.max_versions_per_commit =
       std::clamp(s->options_.max_versions_per_commit, 1, kMaxVersionsPerCommit);
   s->db_ = std::move(db).value();
+  // D3 after a restart: the next T must be above every transaction time stored, even if
+  // the clock reads lower (ADR-9 item 1).
+  auto floor = s->ScanMaxTxTime();
+  if (!floor.ok()) return floor.status();
+  if (floor.value() != kNoTxTime) tx.raise_floor(floor.value());
   return s;
+}
+
+Result<TxTime> Store::ScanMaxTxTime() const {
+  SnapshotGuard snap(db_->raw());
+  TxTime max = kNoTxTime;
+  // versions: tx_start, and tx_end when closed.
+  {
+    std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(snap.ro(), db_->versions()));
+    for (it->SeekToFirst(); it->Valid(); it->Next()) {
+      auto v = values::DecodeVersionValue(std::string_view(it->value().data(), it->value().size()));
+      if (!v.ok()) return Status::Error("floor scan, versions value: " + v.status().ToString());
+      max = std::max(max, v.value().tx_start);
+      if (v.value().tx_end != kOpenTxEnd) max = std::max(max, v.value().tx_end);
+    }
+    if (!it->status().ok()) return FromRocks(it->status(), "floor scan versions");
+  }
+  // subject_index S entries: created_tx.
+  {
+    const std::string start(1, keys::kSubjectPrefix);
+    const std::string end(1, static_cast<char>(keys::kSubjectPrefix + 1));
+    rocksdb::ReadOptions ro = snap.ro();
+    rocksdb::Slice upper(end);
+    ro.iterate_upper_bound = &upper;
+    std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(ro, db_->subject_index()));
+    for (it->Seek(start); it->Valid(); it->Next()) {
+      auto sv = values::DecodeSubjectValue(std::string_view(it->value().data(), it->value().size()));
+      if (!sv.ok()) return Status::Error("floor scan, S value: " + sv.status().ToString());
+      max = std::max(max, sv.value().created_tx);
+    }
+    if (!it->status().ok()) return FromRocks(it->status(), "floor scan S entries");
+  }
+  return max;
 }
 
 Status Store::Close() {

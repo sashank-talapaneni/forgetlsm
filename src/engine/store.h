@@ -44,6 +44,7 @@ class Store {
  public:
   // Opens (or creates) the database at `path`. `clock` gives today for read_current;
   // `tx` gives commit times. Both must outlive the store. codec defaults to PlaintextCodec.
+  // Raises `tx` above every transaction time already stored (D3 after a restart, ADR-9).
   static Result<std::unique_ptr<Store>> Open(const std::string& path, bool create_if_missing,
                                              const Clock& clock, TxTimeSource& tx,
                                              std::unique_ptr<PayloadCodec> codec = nullptr,
@@ -79,6 +80,11 @@ class Store {
     std::map<std::uint64_t, std::vector<Version>> records;      // versions CF, by record_id
   };
   Result<std::vector<SubjectDump>> DumpAll() const;
+
+  // The highest transaction time stored anywhere (ADR-9 item 1): versions tx_start and
+  // finite tx_end, S created_tx. kNoTxTime for an empty database. Later phases add every
+  // transaction time they store (hold_id, request_id, Q timestamps, M erased_at).
+  Result<TxTime> ScanMaxTxTime() const;
 
   Db& db() { return *db_; }
 

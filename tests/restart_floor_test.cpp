@@ -1,0 +1,133 @@
+// Transaction-time floor after a restart (D3, ADR-9 item 1): after a real reopen the
+// next transaction time is greater than every transaction time already stored, even when
+// the injected clock reads lower.
+//
+// EXTEND THIS TEST in every later phase: each new kind of commit (set_retention,
+// place_hold, erasure steps, ...) must be run in RecoveredFloorEqualsLastCommittedT, so
+// that the scan in Store::Open is proven to cover the transaction time it stores.
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <string>
+
+#include "engine/clock.h"
+#include "engine/store.h"
+#include "test_util.h"
+
+namespace forgetlsm {
+namespace {
+
+using testing::TempDir;
+
+const Day kJan1 = DayFromCivil(2027, 1, 1);
+
+std::unique_ptr<Store> OpenStore(const std::string& path, bool create, const Clock& c, TxTimeSource& t) {
+  auto s = Store::Open(path, create, c, t);
+  EXPECT_TRUE(s.ok()) << s.status().ToString();
+  return s.ok() ? std::move(s).value() : nullptr;
+}
+
+TEST(RestartFloor, EmptyDatabaseLeavesTheFloorAlone) {
+  TempDir dir("floor");
+  SimClock clock(kJan1);
+  TxTimeSource tx(clock);
+  auto store = OpenStore(dir.sub("db"), true, clock, tx);
+  ASSERT_NE(store, nullptr);
+  EXPECT_EQ(tx.last(), kNoTxTime);
+  auto max = store->ScanMaxTxTime();
+  ASSERT_TRUE(max.ok());
+  EXPECT_EQ(max.value(), kNoTxTime);
+  EXPECT_EQ(tx.next(), MidnightOf(kJan1));
+}
+
+// Session 1 commits with the clock at Mar 10 (and several commits within one day, so
+// T = previous + 1). Session 2 reopens with a fresh TxTimeSource and a clock set back to
+// Jan 1: the next T must still be above everything stored.
+TEST(RestartFloor, NextTAfterReopenIsAboveEverythingStoredEvenIfTheClockReadsLower) {
+  TempDir dir("floor");
+  TxTime last_session1 = 0;
+  std::uint64_t rid = 0;
+  {
+    SimClock clock(kJan1);
+    TxTimeSource tx(clock);
+    auto store = OpenStore(dir.sub("db"), true, clock, tx);
+    ASSERT_NE(store, nullptr);
+    rid = store->insert_record("S1", kJan1, "9.2", kJan1 + 180, 0).value();
+    ASSERT_TRUE(clock.set_day(DayFromCivil(2027, 3, 10)).ok());
+    for (int i = 0; i < 5; ++i) {
+      ASSERT_TRUE(store->correct("S1", rid, DayFromCivil(2027, 3, 1) + i, kOpenValidEnd, "9.5").ok());
+    }
+    ASSERT_TRUE(store->insert_record("S2", kJan1, "x", kJan1, 1).ok());
+    last_session1 = tx.last();
+    EXPECT_EQ(last_session1, MidnightOf(DayFromCivil(2027, 3, 10)) + 5);
+    ASSERT_TRUE(store->Close().ok());
+  }
+  SimClock early(kJan1);  // reads lower than anything stored
+  TxTimeSource tx2(early);
+  auto store = OpenStore(dir.sub("db"), false, early, tx2);
+  ASSERT_NE(store, nullptr);
+  EXPECT_EQ(tx2.last(), last_session1) << "the floor is the last committed T";
+  auto r = store->correct("S1", rid, kJan1 + 1, kJan1 + 2, "9.3");
+  ASSERT_TRUE(r.ok()) << r.status().ToString();
+  const TxTime t = static_cast<TxTime>(r.value().front() >> 8);
+  EXPECT_EQ(t, last_session1 + 1);
+  // Every stored tx_start and finite tx_end is below the new T, except its own versions.
+  auto h = store->history("S1", rid);
+  ASSERT_TRUE(h.ok());
+  for (const Version& v : h.value()) {
+    EXPECT_LE(v.tx_start, t) << FormatVersion(v);
+    if (v.tx_end != kOpenTxEnd) {
+      EXPECT_LE(v.tx_end, t) << FormatVersion(v);
+    }
+  }
+}
+
+// The scan finds exactly the last committed T after a mixed session (inserts creating
+// subjects, inserts into existing subjects, corrections of every size).
+TEST(RestartFloor, RecoveredFloorEqualsLastCommittedT) {
+  TempDir dir("floor");
+  TxTime expected = 0;
+  {
+    SimClock clock(kJan1);
+    TxTimeSource tx(clock);
+    auto store = OpenStore(dir.sub("db"), true, clock, tx);
+    ASSERT_NE(store, nullptr);
+    auto a = store->insert_record("A", kJan1, "a", kJan1, 0).value();
+    ASSERT_TRUE(clock.advance_days(3).ok());
+    ASSERT_TRUE(store->insert_record("A", kJan1 + 5, "a2", kJan1, 0).ok());
+    ASSERT_TRUE(store->correct("A", a, kJan1 + 10, kJan1 + 20, "b").ok());  // 3 versions
+    ASSERT_TRUE(store->insert_record("B", kJan1, "b", kJan1, 1).ok());
+    expected = tx.last();
+    ASSERT_TRUE(store->Close().ok());
+  }
+  SimClock clock(kJan1);
+  TxTimeSource tx(clock);
+  auto store = OpenStore(dir.sub("db"), false, clock, tx);
+  ASSERT_NE(store, nullptr);
+  auto max = store->ScanMaxTxTime();
+  ASSERT_TRUE(max.ok());
+  EXPECT_EQ(max.value(), expected);
+  EXPECT_EQ(tx.last(), expected);
+}
+
+// A floor that is already higher (for example kept by the caller across a reopen) is
+// never lowered by the scan.
+TEST(RestartFloor, NeverLowersAHigherFloor) {
+  TempDir dir("floor");
+  SimClock clock(kJan1);
+  TxTimeSource tx(clock);
+  {
+    auto store = OpenStore(dir.sub("db"), true, clock, tx);
+    ASSERT_NE(store, nullptr);
+    ASSERT_TRUE(store->insert_record("A", kJan1, "a", kJan1, 0).ok());
+    ASSERT_TRUE(store->Close().ok());
+  }
+  const TxTime high = MidnightOf(kJan1 + 400);
+  TxTimeSource tx2(clock, high);
+  auto store = OpenStore(dir.sub("db"), false, clock, tx2);
+  ASSERT_NE(store, nullptr);
+  EXPECT_EQ(tx2.last(), high);
+}
+
+}  // namespace
+}  // namespace forgetlsm

@@ -19,6 +19,7 @@ add_executable(forgetlsm_tests
   lock_manager_test.cpp
   model_test.cpp
   opgen_test.cpp
+  restart_floor_test.cpp
   status_test.cpp
   store_t3_test.cpp
   store_test.cpp

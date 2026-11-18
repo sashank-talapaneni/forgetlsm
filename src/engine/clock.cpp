@@ -110,6 +110,11 @@ TxTime TxTimeSource::next() {
   return last_;
 }
 
+void TxTimeSource::raise_floor(TxTime floor) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (last_ == kNoTxTime || floor > last_) last_ = floor;
+}
+
 TxTime TxTimeSource::last() const {
   std::lock_guard<std::mutex> lock(mu_);
   return last_;

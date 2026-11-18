@@ -35,7 +35,7 @@ Phase: P2a DONE (subject locks, commit mutex, subject registry, failpoints), Pro
 - Store error messages are the same strings as the model's, so the differential test compares full Status values (code and message).
 - The default column family exists (RocksDB requires it) and stays empty.
 - Inserts and corrections use WriteOptions.sync=false (protocol: ordinary writes); durable_write (sync=true) is ready for erasure state writes.
-- The TxTimeSource is owned by the caller and kept across a store reopen. After a real process restart the transaction-time floor must be restored (TODO P2b crash test / recovery).
+- The TxTimeSource is owned by the caller and kept across a store reopen. Store::Open raises it above every stored transaction time (ADR-9 item 1, Prompt 5), so a real restart keeps D3.
 - A git remote exists (origin, GitHub); `git push` works.
 - ADR-8 locking: reads shared on the subject stripe (spec section 9), external-ID stripes for first inserts, lock order external-ID -> subject -> commit, commit mutex covers T + build + Write, token re-resolved under the lock (retry <= 8), failpoints ON except Release builds, test threads = FL_JOBS (default 3), concurrency tests max(2, FL_JOBS).
 - TSan runs with tests/tsan.supp (two RocksDB-internal write sites) because the pinned RocksDB is not instrumented.

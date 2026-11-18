@@ -81,6 +81,9 @@ class TxTimeSource {
       : clock_(clock), last_(floor) {}
   TxTime next();
   TxTime last() const;
+  // Raises the last value to `floor` if it is higher (never lowers it). Store::Open
+  // calls this with the highest transaction time stored (ADR-9 item 1).
+  void raise_floor(TxTime floor);
 
  private:
   const Clock& clock_;
