@@ -11,6 +11,7 @@ include(GoogleTest)
 add_executable(forgetlsm_tests
   clock_test.cpp
   db_test.cpp
+  differential_test.cpp
   keys_test.cpp
   invariants_test.cpp
   model_test.cpp
@@ -21,6 +22,13 @@ add_executable(forgetlsm_tests
 )
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
 gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60)
+
+# Full T1 profile (seeds 1-100 x 10,000 ops). Not part of `make test`: run `make t1-full`.
+add_executable(forgetlsm_t1_full differential_test.cpp)
+target_compile_definitions(forgetlsm_t1_full PRIVATE FL_T1_FULL=1)
+target_link_libraries(forgetlsm_t1_full PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
+add_test(NAME t1_full COMMAND forgetlsm_t1_full --gtest_filter=Differential.FullT1Profile)
+set_tests_properties(t1_full PROPERTIES LABELS t1_full TIMEOUT 14400)
 
 # CLI and bench smoke tests (black box, through the real binaries).
 add_test(NAME cli_smoke

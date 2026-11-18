@@ -12,11 +12,29 @@
 // Returns OK, or ERROR with a message naming the invariant ("I1: ...") and the versions.
 #pragma once
 
+#include <cstdint>
+#include <map>
+
 #include "engine/model.h"
 #include "engine/status.h"
+#include "engine/store.h"
 
 namespace forgetlsm {
 
+Status check_invariants(const ReferenceModel::State& state);
 Status check_invariants(const ReferenceModel& model);
+
+// The same invariants on the RocksDB store, read back through Store::DumpAll().
+// I2 needs history: the checker remembers every closed version the first time it
+// sees it and, on every later Check, requires it to be unchanged and still present.
+// I4 also requires the V entries to name exactly the stored versions, and the S
+// record_count to equal the number of records and of R entries.
+class StoreInvariantChecker {
+ public:
+  Status Check(const Store& store);
+
+ private:
+  std::map<std::uint64_t, Version> closed_log_;
+};
 
 }  // namespace forgetlsm

@@ -1,6 +1,8 @@
 #include "engine/invariants.h"
 
 #include <algorithm>
+#include <set>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -39,8 +41,9 @@ Status CheckI1(const std::string& ext, const ReferenceModel::Record& record) {
 
 }  // namespace
 
-Status check_invariants(const ReferenceModel& model) {
-  const ReferenceModel::State& st = model.state();
+Status check_invariants(const ReferenceModel& model) { return check_invariants(model.state()); }
+
+Status check_invariants(const ReferenceModel::State& st) {
 
   // Pass 1: I3, and I2 for every version (a reopened or edited closed version is
   // reported as I2, even if it also breaks I1).
@@ -101,6 +104,54 @@ Status check_invariants(const ReferenceModel& model) {
     }
   }
   return Status::Ok();
+}
+
+Status StoreInvariantChecker::Check(const Store& store) {
+  auto dump = store.DumpAll();
+  if (!dump.ok()) return dump.status();
+  ReferenceModel::State st;
+  for (const Store::SubjectDump& d : dump.value()) {
+    ReferenceModel::Subject subject;
+    subject.external_id = d.external_id;
+    subject.created_tx = d.s.created_tx;
+    subject.record_count = d.s.record_count;
+    subject.version_count = d.s.version_count;
+    if (d.s.external_id != d.external_id) {
+      return Status::Error("I4: S entry external_id " + d.s.external_id + " differs from E key " +
+                           d.external_id);
+    }
+    std::set<std::pair<std::uint64_t, std::uint64_t>> version_keys;
+    for (const auto& [rid, versions] : d.records) {
+      ReferenceModel::Record record;
+      record.record_id = rid;
+      auto r = d.retention.find(rid);
+      if (r == d.retention.end()) {
+        return Status::Error("I4: subject " + d.external_id + " record " + std::to_string(rid) +
+                             " has no R entry");
+      }
+      record.retention_until = r->second.retention_until;
+      record.policy_class = r->second.policy_class;
+      for (const Version& v : versions) {
+        record.versions.emplace(v.version_id, v);
+        version_keys.emplace(rid, v.version_id);
+        if (v.tx_end != kOpenTxEnd) closed_log_.emplace(v.version_id, v);  // first sighting
+      }
+      subject.records.emplace(rid, std::move(record));
+    }
+    if (version_keys != d.v_keys) {
+      return Status::Error("I4: subject " + d.external_id + " has " + std::to_string(d.v_keys.size()) +
+                           " V entries that do not match its " + std::to_string(version_keys.size()) +
+                           " stored versions");
+    }
+    if (d.s.record_count != d.records.size() || d.s.record_count != d.retention.size()) {
+      return Status::Error("I4: subject " + d.external_id + " record_count " +
+                           std::to_string(d.s.record_count) + " but " + std::to_string(d.records.size()) +
+                           " records and " + std::to_string(d.retention.size()) + " R entries");
+    }
+    st.subjects.emplace(d.external_id, std::move(subject));
+  }
+  st.closed_log = closed_log_;
+  return check_invariants(st);
 }
 
 }  // namespace forgetlsm

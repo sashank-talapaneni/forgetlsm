@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "engine/clock.h"
+#include "engine/invariants.h"
 #include "engine/keys.h"
 #include "engine/model.h"
 #include "engine/value_codec.h"
@@ -455,6 +456,59 @@ TEST_F(StoreTest, EveryKeyAndValueDecodes) {
   std::uint64_t model_versions = 0;
   for (const auto& [ext, subj] : model.state().subjects) model_versions += subj.version_count;
   EXPECT_EQ(versions, model_versions);
+}
+
+
+// The store-side checker passes on a correct store and catches tampering on disk.
+TEST_F(StoreTest, StoreInvariantCheckerCatchesTampering) {
+  const std::uint64_t r = InsertBoth("S1", kJan1, "a");
+  AdvanceBoth(1);
+  ASSERT_TRUE(CorrectBoth("S1", r, kJan1 + 5, kJan1 + 9, "b").ok());
+  StoreInvariantChecker checker;
+  ASSERT_TRUE(checker.Check(*store).ok()) << checker.Check(*store).ToString();
+  auto dump = store->DumpAll().value();
+  const keys::Token token = dump[0].token;
+  Db& db = store->db();
+
+  // I2: rewrite the closed insert version with a different valid_end.
+  auto key = keys::Encode(keys::VersionKey{token, r, r}).value();
+  std::string raw;
+  ASSERT_TRUE(db.raw()->Get(rocksdb::ReadOptions(), db.versions(), key, &raw).ok());
+  auto value = values::DecodeVersionValue(raw).value();
+  ASSERT_NE(value.tx_end, kOpenTxEnd);
+  auto tampered = value;
+  tampered.valid_end = kJan1 + 100;
+  ASSERT_TRUE(db.raw()->Put(db.ordinary_write(), db.versions(), key, values::Encode(tampered)).ok());
+  Status s = checker.Check(*store);
+  EXPECT_EQ(s.message().rfind("I2:", 0), 0u) << s.ToString();
+  ASSERT_TRUE(db.raw()->Put(db.ordinary_write(), db.versions(), key, raw).ok());
+  EXPECT_TRUE(checker.Check(*store).ok());
+
+  // I4: delete one V entry.
+  auto vkey = keys::Encode(keys::SubjectVersionKey{token, r, r}).value();
+  ASSERT_TRUE(db.raw()->Delete(db.ordinary_write(), db.subject_index(), vkey).ok());
+  s = checker.Check(*store);
+  EXPECT_EQ(s.message().rfind("I4:", 0), 0u) << s.ToString();
+  ASSERT_TRUE(db.raw()->Put(db.ordinary_write(), db.subject_index(), vkey, "").ok());
+  EXPECT_TRUE(checker.Check(*store).ok());
+
+  // I1: an extra open version overlapping the believed ones (S count bumped so I4 holds).
+  values::VersionValue extra = value;
+  extra.tx_start = tx.last() + 10;
+  extra.tx_end = kOpenTxEnd;
+  extra.valid_start = kJan1 + 6;
+  extra.valid_end = kJan1 + 7;
+  const std::uint64_t vid = MakeVersionId(extra.tx_start, 0);
+  ASSERT_TRUE(db.raw()->Put(db.ordinary_write(), db.versions(),
+                            keys::Encode(keys::VersionKey{token, r, vid}).value(), values::Encode(extra)).ok());
+  ASSERT_TRUE(db.raw()->Put(db.ordinary_write(), db.subject_index(),
+                            keys::Encode(keys::SubjectVersionKey{token, r, vid}).value(), "").ok());
+  auto sv = dump[0].s;
+  sv.version_count += 1;
+  ASSERT_TRUE(db.raw()->Put(db.ordinary_write(), db.subject_index(), keys::Encode(keys::SubjectKey{token}).value(),
+                            values::Encode(sv).value()).ok());
+  s = checker.Check(*store);
+  EXPECT_EQ(s.message().rfind("I1:", 0), 0u) << s.ToString();
 }
 
 }  // namespace
