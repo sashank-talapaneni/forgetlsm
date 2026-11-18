@@ -1,0 +1,28 @@
+# ForgetLSM pinned versions (fixed in P0, 2026-11-18). Never change these (CLAUDE.md rule 7, spec D1).
+# Read by scripts/fetch_rocksdb.sh and CMakeLists.txt. Format: KEY=VALUE, no spaces.
+
+# RocksDB: built from source as a static library by scripts/fetch_rocksdb.sh
+ROCKSDB_TAG=v10.10.1
+ROCKSDB_COMMIT=4595a5e95ae8525c42e172a054435782b3479c57
+ROCKSDB_REPO=https://github.com/facebook/rocksdb.git
+# Fixed build options (compression libraries off: spec D20 turns SST/WAL compression off everywhere)
+ROCKSDB_CMAKE_OPTIONS=-DCMAKE_BUILD_TYPE=Release;-DROCKSDB_BUILD_SHARED=OFF;-DPORTABLE=1;-DUSE_RTTI=1;-DFAIL_ON_WARNINGS=OFF;-DWITH_GFLAGS=OFF;-DWITH_SNAPPY=OFF;-DWITH_LZ4=OFF;-DWITH_ZLIB=OFF;-DWITH_ZSTD=OFF;-DWITH_BZ2=OFF;-DWITH_LIBURING=OFF;-DWITH_JEMALLOC=OFF;-DWITH_TBB=OFF;-DWITH_NUMA=OFF;-DWITH_JNI=OFF;-DWITH_TESTS=OFF;-DWITH_ALL_TESTS=OFF;-DWITH_BENCHMARK_TOOLS=OFF;-DWITH_TOOLS=OFF;-DWITH_CORE_TOOLS=OFF;-DWITH_TRACE_TOOLS=OFF;-DWITH_EXAMPLES=OFF
+
+# OpenSSL: system package (libssl-dev). CMake requires the 3.0 series and warns if the version differs from this one.
+OPENSSL_VERSION=3.0.13
+OPENSSL_PACKAGE=libssl-dev=3.0.13-0ubuntu3.15
+
+# GoogleTest: fetched by CMake FetchContent from this exact archive, checked by SHA-256
+GTEST_TAG=v1.17.0
+GTEST_COMMIT=52eb8108c5bdec04579160ae17225d66034bd723
+GTEST_URL=https://github.com/google/googletest/archive/52eb8108c5bdec04579160ae17225d66034bd723.tar.gz
+GTEST_SHA256=745c55415660044610f7fcd3af7a6420d5de16a7dbb9ebfe2e131275676232be
+
+# Toolchain seen on the designated machine (recorded, not enforced)
+OS=Ubuntu 24.04.3 LTS
+CXX=g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+CMAKE=3.28.3
+MAKE=GNU Make 4.3
+NINJA=1.11.1
+PYTHON=3.12.5
+CXX_STANDARD=17
