@@ -7,6 +7,7 @@ add_library(forgetlsm_engine STATIC
   model.cpp
   opgen.cpp
   status.cpp
+  value_codec.cpp
   version.cpp
 )
 target_include_directories(forgetlsm_engine PUBLIC "${CMAKE_SOURCE_DIR}/src")
