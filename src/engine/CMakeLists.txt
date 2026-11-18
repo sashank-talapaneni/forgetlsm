@@ -7,6 +7,7 @@ add_library(forgetlsm_engine STATIC
   model.cpp
   opgen.cpp
   status.cpp
+  store.cpp
   value_codec.cpp
   version.cpp
 )
