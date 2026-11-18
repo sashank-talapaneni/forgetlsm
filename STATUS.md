@@ -1,16 +1,14 @@
 # STATUS
 Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP LEFT: the full T1 profile has not finished yet. Do not start Prompt 4 until it passes.
 
-## Where Prompt 3 stopped (2026-11-18, session wound down on request)
-- After the shutdown: `git fsck --full` was clean (one harmless dangling empty tree). build/, the RocksDB build/install and all /tmp/forgetlsm-* test databases were deleted, and everything was rebuilt from source (RocksDB source checked at fae8a27).
-- `make test`: 133/133 passed (26.6 s).
-- Fresh-clone gate `git clone . /tmp/fl && cd /tmp/fl && scripts/ci.sh`: PASS, 133/133, at commit 2cad1ad (code is the same as HEAD; later commits change only STATUS.md).
-- `make t1-full` (seeds 1-100 x 10,000 ops) was started under nohup and STOPPED before it finished, when the session was wound down. No result yet; it prints only at the end. /tmp/t1.log holds the partial log.
+## Where Prompt 3 stopped (2026-11-18)
+- The earlier `make t1-full` run used all 22 hardware threads (the T1 pool ignored FL_JOBS), which is the likely cause of the overheating shutdown. Fixed in d5ce37b: T1 threads = FL_JOBS (default min(6, hw)); `T1_SEEDS=first-last` runs one part of the full profile; one progress line per seed. make test 133/133 with FL_JOBS=3 (fast profile 65 s on 3 threads).
+- The full T1 profile now runs in batches of 3 seeds through `scripts/t1_batches.sh` (FL_JOBS=3, nice -n 10, about 6 min per batch, about 3.3 h total). After each batch the script appends a line to "Full T1 progress" at the end of this file, commits and pushes. It resumes after the last PASSED line and stops at the first failure.
 
 ## Left of Prompt 3
-1. Run the full T1 profile until it finishes: `nohup make t1-full > /tmp/t1.log 2>&1 &`, then check `tail -20 /tmp/t1.log` (look for `[  PASSED  ] 1 test` and `100% tests passed`). Runtime unknown; the ctest timeout is 4 h.
-2. If it passes: write the result (time, seeds, ops) into this file, set Phase to "P1b DONE", commit `phase 1b: full T1 profile passed`, `git push`.
-3. Print the Prompt 3 STATUS REPORT (CLAUDE.md format), with the fresh-clone ci.sh result above (rerun it if the code changed).
+1. Run or resume the batches: `FL_JOBS=3 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &` (per-batch logs in /tmp/forgetlsm-t1/). Watch with `tail -f /tmp/t1-batches.log`.
+2. When "Full T1 progress" covers seeds 1-100 with only PASSED lines: set Phase to "P1b DONE", commit `phase 1b: full T1 profile passed`, `git push`.
+3. Rerun the fresh-clone gate (the test file changed in d5ce37b): `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh`. Then print the Prompt 3 STATUS REPORT (CLAUDE.md format).
 
 ## Done
 - P0: pins, CMake, keys, Status/Result, Makefile, ci.sh, README, trace schema.
@@ -45,8 +43,12 @@ Phase: P1b (RocksDB store), Prompt 3. All code is committed and green. ONE STEP 
 
 ## Commands
 - `make test`: everything except the full T1 profile (~15 s with 6 jobs). `FL_JOBS=N` changes the job count everywhere.
-- `make t1-full`: full T1 differential profile (run as `nohup make t1-full > /tmp/t1.log 2>&1 &`)
+- `make t1-full`: full T1 differential profile in one go; `T1_SEEDS=1-3 make t1-full` runs one batch
+- `FL_JOBS=3 nohup scripts/t1_batches.sh > /tmp/t1-batches.log 2>&1 &`: full T1 in resumable 3-seed batches, commit+push after each
 - `build/tests/forgetlsm_tests --gtest_filter='StoreTest.T2*'`: T2 table read back from RocksDB
 - `build/tests/forgetlsm_tests --gtest_filter='Db.DescribesPinnedOptions'`: prints the pinned RocksDB options
 - `build/tests/forgetlsm_tests --gtest_filter='Differential.*'`: fast T1 profile
 - `scripts/ci.sh`; fresh-clone gate: `git clone . /tmp/fl && cd /tmp/fl && scripts/ci.sh`
+
+## Full T1 progress (seeds 1-100 x 10,000 ops; one line per batch, appended by scripts/t1_batches.sh)
+- seeds 1-3: PASSED in 372 s, FL_JOBS=3, 2026-11-18. T1 full profile: seeds 1-3 x 10000 ops, 0 seeds failed; 300 checks, 48981295 compared queries, 83 reopens, 51757 versions at the end; 371.7 s on 3 threads
