@@ -11,6 +11,7 @@ include(GoogleTest)
 add_executable(forgetlsm_tests
   clock_test.cpp
   concurrency_test.cpp
+  crash_test.cpp
   db_test.cpp
   differential_test.cpp
   failpoint_test.cpp
@@ -26,6 +27,8 @@ add_executable(forgetlsm_tests
   value_codec_test.cpp
 )
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
+target_compile_definitions(forgetlsm_tests PRIVATE FL_CRASH_CHILD="$<TARGET_FILE:forgetlsm_crash_child>")
+add_dependencies(forgetlsm_tests forgetlsm_crash_child)
 # A deadlock shows up as a timeout instead of a hang.
 gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 600)
 
@@ -35,6 +38,18 @@ target_compile_definitions(forgetlsm_t1_full PRIVATE FL_T1_FULL=1)
 target_link_libraries(forgetlsm_t1_full PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
 add_test(NAME t1_full COMMAND forgetlsm_t1_full --gtest_filter=Differential.FullT1Profile)
 set_tests_properties(t1_full PROPERTIES LABELS t1_full TIMEOUT 14400)
+
+# T4 crash test: the child process that is SIGKILLed, and the full profile (200 runs).
+# Not part of `make test` (which runs the 20-run short profile): run `make t4-full`.
+add_executable(forgetlsm_crash_child crash_child.cpp)
+target_link_libraries(forgetlsm_crash_child PRIVATE forgetlsm_engine fl_warnings)
+add_executable(forgetlsm_t4_full crash_test.cpp)
+target_compile_definitions(forgetlsm_t4_full PRIVATE FL_T4_FULL=1
+  FL_CRASH_CHILD="$<TARGET_FILE:forgetlsm_crash_child>")
+target_link_libraries(forgetlsm_t4_full PRIVATE forgetlsm_engine GTest::gtest_main fl_warnings)
+add_dependencies(forgetlsm_t4_full forgetlsm_crash_child)
+add_test(NAME t4_full COMMAND forgetlsm_t4_full --gtest_filter=CrashT4.FullProfile)
+set_tests_properties(t4_full PROPERTIES LABELS t4_full TIMEOUT 14400)
 
 # CLI and bench smoke tests (black box, through the real binaries).
 add_test(NAME cli_smoke

@@ -31,8 +31,8 @@ cmake -S . -B "$BUILD_DIR" -G "$GEN" -DFL_WERROR=ON
 echo "== ci.sh: build"
 cmake --build "$BUILD_DIR" --parallel "$FL_JOBS"
 
-echo "== ci.sh: test (all except the long t1_full profile; run it with make t1-full)"
-ctest --test-dir "$BUILD_DIR" --output-on-failure -j "$FL_JOBS" -LE t1_full 2>&1 | tee "$BUILD_DIR/ctest.out"
+echo "== ci.sh: test (all except the long t1_full and t4_full profiles; make t1-full, make t4-full)"
+nice -n 10 ctest --test-dir "$BUILD_DIR" --output-on-failure -j "$FL_JOBS" -LE 't1_full|t4_full' 2>&1 | tee "$BUILD_DIR/ctest.out"
 summary="$(grep -E 'tests passed' "$BUILD_DIR/ctest.out" | tail -1)"
 
 echo "PASS: ci.sh — $summary"
