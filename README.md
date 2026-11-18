@@ -36,7 +36,7 @@ FL_JOBS=12 scripts/ci.sh  # faster on a well-cooled machine
 | Command | What it does |
 |---|---|
 | `make test` | Build (incremental) and run every test except the long T1 profile |
-| `make t1-full` | Full T1 differential profile (seeds 1-100 x 10,000 ops), under `nice -n 10` |
+| `make t1-full` | Full T1 differential profile (seeds 1-100 x 10,000 ops), under `nice -n 10`; `T1_SEEDS=1-10 make t1-full` runs one batch |
 | `make ci` | Same as `scripts/ci.sh` |
 | `make demo` | The ten-step demo (phase P7; not implemented yet) |
 | `make clean` | Remove `build/` |

@@ -9,6 +9,9 @@
 //   Fast profile  (make test):    seeds 1-10,  2,000 ops each.
 //   Full profile  (make t1-full): seeds 1-100, 10,000 ops each (built only with FL_T1_FULL).
 // Seeds run in parallel threads, each with its own database directory.
+// Thread count = FL_JOBS (default min(6, hardware threads)); the laptop overheats at 22.
+// T1_SEEDS=first-last runs only that part of the full profile (for batched runs);
+// the full profile is complete when every batch of seeds 1-100 has passed.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -16,6 +19,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -187,12 +191,24 @@ class SeedRun {
   SeedResult result_;
 };
 
+// Worker threads: FL_JOBS if set (>= 1), else min(6, hardware threads), never more than seeds.
+unsigned ThreadCount(std::uint64_t seeds) {
+  unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+  unsigned jobs = std::min(6u, hw);
+  if (const char* env = std::getenv("FL_JOBS")) {
+    long v = std::strtol(env, nullptr, 10);
+    if (v >= 1) jobs = static_cast<unsigned>(v);
+  }
+  return std::max(1u, std::min<unsigned>(jobs, static_cast<unsigned>(seeds)));
+}
+
 // Runs seeds [first, last] in parallel; returns one result per seed, in seed order.
 std::vector<SeedResult> RunSeeds(std::uint64_t first, std::uint64_t last, int ops) {
   std::vector<SeedResult> results(last - first + 1);
   std::atomic<std::uint64_t> next{first};
-  unsigned threads = std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(),
-                                                     static_cast<unsigned>(results.size())));
+  std::mutex print_mu;
+  auto start = std::chrono::steady_clock::now();
+  unsigned threads = ThreadCount(results.size());
   std::vector<std::thread> pool;
   for (unsigned t = 0; t < threads; ++t) {
     pool.emplace_back([&] {
@@ -205,6 +221,13 @@ std::vector<SeedResult> RunSeeds(std::uint64_t first, std::uint64_t last, int op
         } else {
           SeedRun run(seed, dir.path());
           r = run.Run(ops);
+        }
+        {
+          std::lock_guard<std::mutex> lock(print_mu);
+          double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+          std::printf("T1 seed %llu %s after %.1f s\n", static_cast<unsigned long long>(seed),
+                      r.error.empty() ? "passed" : "FAILED", t);
+          std::fflush(stdout);
         }
         results[seed - first] = std::move(r);
       }
@@ -235,16 +258,24 @@ void RunProfile(const char* name, std::uint64_t first, std::uint64_t last, int o
       name, static_cast<unsigned long long>(first), static_cast<unsigned long long>(last), ops,
       static_cast<unsigned long long>(failed), static_cast<unsigned long long>(checks),
       static_cast<unsigned long long>(queries), static_cast<unsigned long long>(reopens),
-      static_cast<unsigned long long>(versions), secs,
-      std::max(1u, std::min<unsigned>(std::thread::hardware_concurrency(),
-                                      static_cast<unsigned>(last - first + 1))));
+      static_cast<unsigned long long>(versions), secs, ThreadCount(last - first + 1));
   std::fflush(stdout);
 }
 
 TEST(Differential, FastProfile) { RunProfile("fast", 1, 10, 2000); }
 
 #ifdef FL_T1_FULL
-TEST(Differential, FullT1Profile) { RunProfile("full", 1, 100, 10000); }
+TEST(Differential, FullT1Profile) {
+  std::uint64_t first = 1, last = 100;
+  if (const char* env = std::getenv("T1_SEEDS")) {
+    unsigned long long a = 0, b = 0;
+    ASSERT_EQ(std::sscanf(env, "%llu-%llu", &a, &b), 2) << "T1_SEEDS must be first-last";
+    ASSERT_TRUE(a >= 1 && a <= b && b <= 100) << "T1_SEEDS must lie within 1-100";
+    first = a;
+    last = b;
+  }
+  RunProfile("full", first, last, 10000);
+}
 #endif
 
 }  // namespace
