@@ -17,11 +17,11 @@ namespace forgetlsm {
 
 class StoreDriver {
  public:
-  StoreDriver(SimClock& clock, TxTimeSource& tx, std::string path)
-      : clock_(clock), tx_(tx), path_(std::move(path)) {}
+  StoreDriver(SimClock& clock, TxTimeSource& tx, std::string path, StoreOptions options = {})
+      : clock_(clock), tx_(tx), path_(std::move(path)), options_(std::move(options)) {}
 
   Status Open(bool create) {
-    auto s = Store::Open(path_, create, clock_, tx_);
+    auto s = Store::Open(path_, create, clock_, tx_, nullptr, options_);
     if (!s.ok()) return s.status();
     store_ = std::move(s).value();
     return Status::Ok();
@@ -74,6 +74,7 @@ class StoreDriver {
   SimClock& clock_;
   TxTimeSource& tx_;
   std::string path_;
+  StoreOptions options_;
   std::unique_ptr<Store> store_;
   std::map<std::uint64_t, std::uint64_t> ref_to_id_;
 };

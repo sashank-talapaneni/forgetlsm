@@ -1,6 +1,12 @@
 # STATUS
-Phase: P3b DONE (Prompt 7: request persistence, erasure steps 1-3, postponement/recheck, cancel, --stop-after/resume, T16, T21 parts without keys). Gate: make test 210/210, make tsan 64 tests clean, fresh-clone ci.sh PASS on 81def08 (210/210). Next: Prompt 8 (P4a Key Manager). Wait for the user before starting it.
-Standing working rules are in CLAUDE.md "Working rules" (no stopping for ambiguities: ADR + continue; short reports).
+Phase: P4a DONE (Prompt 8: Key Manager, AES-256-GCM codec, encryption flag). make test 219/219. Now running Prompts 9-12 as one job (user instruction 2026-11-19): next = Prompt 9 (P4b: steps 4-5, tombstone + marker, recovery 1-5, config flags A-D, key-file parts of T5/T6/T21, replayer + T15 erasure ops; Gate 2).
+Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 8 ended (2026-11-19)
+- ADR-12: AAD bytes, key creation at first insert (before the batch; orphan on failure), 0600/0700, LRU 4,096 zeroed on eviction, errors, StoreOptions.encrypt/keys_dir/cleanup.
+- src/engine/key_manager.{h,cpp}, src/engine/aes_gcm_codec.{h,cpp}; Store builds them when encrypt=on; step 3 drops the key from the cache.
+- tests/key_manager_test.cpp (9): key file, LRU, removal zeroes (hard-link check) then unlinks, codec round trip / tamper / AAD / removed key (T10 parts), encrypted store at rest + restart, encrypted vs plaintext store on generated ops.
+- Deliberate failure: AAD without version_id -> Codec.TamperingOrWrongAssociatedDataFails failed. Restored.
 
 ## How Prompt 7 ended (2026-11-19)
 - ADR-11 (team answers): Q bytes (108 + 22 per blocker; per-state T timestamps, updated_at, real-time deadline, flags stop_after/needs_attention); CANCELLED = state 8 (Q only); resume_erasure clears stop_after, idempotent; recheck timer notify-driven, opt-in real-time poll, immediate recheck of POSTPONED on open.

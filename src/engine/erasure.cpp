@@ -309,8 +309,8 @@ Status Store::Step3Locked(std::int64_t request_id, RequestValue q) {
   q.last_error = 0;
   auto t = CommitRequest(request_id, q, true, [&](TxTime at) { q.blocked_at = at; });
   if (!t.ok()) return t.status();
-  // Drop the subject from the key cache and every plaintext cache: there are none yet
-  // (the key cache arrives with the Key Manager in Prompt 8).
+  // Drop the subject from the key cache (zeroed); there is no plaintext cache.
+  if (keys_) keys_->Drop(q.token);
   FL_FAILPOINT("erasure.step3.after_write", request_id);
   return Status::Ok();
 }

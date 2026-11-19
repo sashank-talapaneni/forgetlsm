@@ -1,4 +1,5 @@
 add_library(forgetlsm_engine STATIC
+  aes_gcm_codec.cpp
   bitemporal.cpp
   clock.cpp
   db.cpp
@@ -6,6 +7,7 @@ add_library(forgetlsm_engine STATIC
   keys.cpp
   invariants.cpp
   json.cpp
+  key_manager.cpp
   failpoint.cpp
   lock_manager.cpp
   model.cpp

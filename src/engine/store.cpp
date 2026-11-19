@@ -5,7 +5,10 @@
 
 #include <algorithm>
 
+#include "engine/aes_gcm_codec.h"
 #include "engine/failpoint.h"
+
+#include <filesystem>
 
 namespace forgetlsm {
 
@@ -44,12 +47,35 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
                                            const Clock& clock, TxTimeSource& tx,
                                            std::unique_ptr<PayloadCodec> codec,
                                            StoreOptions options) {
+  std::unique_ptr<KeyManager> key_manager;
+  if (options.encrypt) {
+    // D9: the key store lives outside the RocksDB directory.
+    if (codec) return Status::Error("encrypt=on uses its own codec; do not pass one");
+    if (options.keys_dir.empty()) return Status::Error("encrypt=on needs a key directory");
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dbp = fs::weakly_canonical(path, ec);
+    const fs::path kp = fs::weakly_canonical(options.keys_dir, ec);
+    auto inside = [](const fs::path& a, const fs::path& b) {  // a inside b (or equal)
+      auto m = std::mismatch(b.begin(), b.end(), a.begin(), a.end());
+      return m.first == b.end();
+    };
+    if (inside(kp, dbp) || inside(dbp, kp)) return Status::Error("key directory must be outside the database directory");
+    auto km = KeyManager::Open(options.keys_dir);
+    if (!km.ok()) return km.status();
+    key_manager = std::move(km).value();
+  }
   auto db = Db::Open(path, create_if_missing);
   if (!db.ok()) return db.status();
   std::unique_ptr<Store> s(new Store());
   s->clock_ = &clock;
   s->tx_ = &tx;
-  s->codec_ = codec ? std::move(codec) : std::make_unique<PlaintextCodec>();
+  s->keys_ = std::move(key_manager);
+  if (s->keys_) {
+    s->codec_ = std::make_unique<AesGcmCodec>(*s->keys_);
+  } else {
+    s->codec_ = codec ? std::move(codec) : std::make_unique<PlaintextCodec>();
+  }
   s->options_ = options;
   s->options_.max_versions_per_commit =
       std::clamp(s->options_.max_versions_per_commit, 1, kMaxVersionsPerCommit);
@@ -289,6 +315,12 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
     token = t.value();
     // Nobody can reach the new token before the commit; locked for uniformity.
     subject_lock.emplace(locks_, token, LockManager::Mode::kExclusive);
+    // The subject's key is durable before any data sealed with it (ADR-12 item 2). If the
+    // insert then fails, the key file is an orphan no data refers to.
+    if (keys_) {
+      Status k = keys_->Create(token);
+      if (!k.ok()) return k;
+    }
   } else {
     token = token_or.value();
     auto skey = keys::Encode(keys::SubjectKey{token});

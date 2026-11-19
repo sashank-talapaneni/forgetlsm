@@ -42,6 +42,7 @@
 #include "engine/bitemporal.h"
 #include "engine/clock.h"
 #include "engine/db.h"
+#include "engine/key_manager.h"
 #include "engine/keys.h"
 #include "engine/lock_manager.h"
 #include "engine/payload_codec.h"
@@ -51,7 +52,16 @@
 
 namespace forgetlsm {
 
+// Configuration flags (D19, Evaluation section 3): A = encrypt off + background cleanup,
+// B = on + background, C = off + prioritized, D = on + prioritized.
+enum class CleanupMode { kBackground, kPrioritized };
+
 struct StoreOptions {
+  // Encryption (D7, D9). On: per-subject keys in keys_dir (must be outside the database
+  // directory) and the AES-256-GCM codec; off: PlaintextCodec, no key files. Chosen at open.
+  bool encrypt = false;
+  std::string keys_dir;
+  CleanupMode cleanup = CleanupMode::kPrioritized;
   // Test-only lower limit for the per-commit version check (ADR-5 item 3); clamped to 1..255.
   int max_versions_per_commit = kMaxVersionsPerCommit;
   // D_cleanup (D13): deadline = real time at authorization + this. Default 5 s.
@@ -180,6 +190,9 @@ class Store {
   Result<TxTime> ScanMaxTxTime() const;
 
   Db& db() { return *db_; }
+  // The Key Manager when encryption is on, else nullptr.
+  KeyManager* key_manager() const { return keys_.get(); }
+  const StoreOptions& options() const { return options_; }
 
  private:
   enum class Access { kRead, kWrite };
@@ -252,6 +265,7 @@ class Store {
 
   const Clock* clock_ = nullptr;
   TxTimeSource* tx_ = nullptr;
+  std::unique_ptr<KeyManager> keys_;  // declared before codec_: the codec refers to it
   std::unique_ptr<PayloadCodec> codec_;
   StoreOptions options_;
   std::unique_ptr<Db> db_;
