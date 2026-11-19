@@ -1,6 +1,19 @@
 # STATUS
-Phase: P4a DONE (Prompt 8: Key Manager, AES-256-GCM codec, encryption flag). make test 219/219. Now running Prompts 9-12 as one job (user instruction 2026-11-19): next = Prompt 9 (P4b: steps 4-5, tombstone + marker, recovery 1-5, config flags A-D, key-file parts of T5/T6/T21, replayer + T15 erasure ops; Gate 2).
+Phase: P4b DONE, GATE 2 PASSED (Prompt 9). make test 231/231. Running Prompts 9-12 as one job: next = Prompt 10 (P5a: cleanup scheduler, CLEANUP_PENDING -> COMPLETED; T19/T20 by content, ADR-13 item 7).
 Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 9 ended (2026-11-19) — Gate 2
+- Steps 4-5 (src/engine/erasure.cpp): key removal (or skip in A/C) -> KEY_REMOVED; tombstone batch (DeleteRange versions/V/R/H, delete E and S, M marker, Q CLEANUP_PENDING, X). status_by_token; TokenOf; recovery of steps 1-5. ADR-13.
+- Replayer runs every spec section 3 op except verify_log/inspect_files; deterministic mode waits for erasure idle; T15.ErasureTraceReplaysIdenticallyWithRequestStates.
+- tests/erasure_keys_test.cpp: T5Keys, T6Keys, T21Keys, T7 (A-D, restarts), T8 (11 failpoints x encrypt on/off = 22 SIGKILL runs via tests/erasure_crash_child.cpp), T9 (FL_JOBS writers), T10 (B, D), ConfigsAC, T18, Step5 (A-D raw dump). RestartFloor covers key_removed and tombstone.
+- Deliberate failures (restored): step 5 keeps E -> T7/T21Keys failed; step 4 keeps the key -> T5Keys/T8/T10/T18/T21Keys failed; replayer without idle wait -> T15 erasure failed.
+- Gate 2: make test 231/231; make tsan 73 tests passed; fresh clone of 726e05e: `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` -> PASS 231/231. CPU 61 C.
+- Rest state is CLEANUP_PENDING until Prompt 10; T8 steps 6-7 and T21 COMPLETED come with cleanup + file check.
+
+## Next 3 steps (Prompt 10, P5a)
+1. Tests first: EDF order, budget B, deadline miss logged, coalescing flag, flush + CompactRange kForce (T19, T20).
+2. Cleanup scheduler threads (count follows FL_JOBS), CLEANUP_PENDING -> COMPLETED (file check stub until Prompt 12, ADR).
+3. make test, make tsan (concurrency changed), STATUS, push.
 
 ## How Prompt 8 ended (2026-11-19)
 - ADR-12: AAD bytes, key creation at first insert (before the batch; orphan on failure), 0600/0700, LRU 4,096 zeroed on eviction, errors, StoreOptions.encrypt/keys_dir/cleanup.
