@@ -19,5 +19,5 @@ check "forgetlsm (no args) exit" "$rc" "2"
 
 err="$("$BENCH" --trace x --config A --out y 2>&1)"; rc=$?
 check "fl_bench exit" "$rc" "2"
-[[ "$err" == *"not implemented"* ]] && echo "ok   fl_bench says not implemented" || { echo "FAIL fl_bench message"; fail=1; }
+[[ "$err" == *"cannot open trace x"* ]] && echo "ok   fl_bench names the missing trace" || { echo "FAIL fl_bench message: $err"; fail=1; }
 exit $fail

@@ -195,6 +195,12 @@ class TraceParser {
     auto s = AsUint64(*seed, "trace_header.seed");
     if (!s.ok()) return s.status();
     trace_.seed = s.value();
+    if (const json::Value* sd = h->find("start_day")) {
+      if (!sd->is_string()) return Status::Error("trace_header.start_day must be a date string");
+      auto d = ParseDay(sd->as_string());
+      if (!d.ok()) return Status::Error("trace_header.start_day: " + d.status().message());
+      trace_.start_day = d.value();
+    }
     return Status::Ok();
   }
 
@@ -416,6 +422,8 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
     if (op.subject_ref != 0) wants_token[op.subject_ref] = true;
   }
   const auto t0 = Clock::now();
+  origin_us_ = std::chrono::duration_cast<std::chrono::microseconds>(t0.time_since_epoch()).count();
+  request_ids_.clear();
 
   auto run_one = [&](const TraceOp& op) {
     OpRecord& r = records[op.seq - 1];
@@ -565,6 +573,7 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
     if (all.empty()) continue;
     if (options.deterministic) {
       for (const TraceOp* op : all) run_one(*op);
+      if (options.after_phase) options.after_phase(phase);
       continue;
     }
     unsigned workers = static_cast<unsigned>(by_thread.size());
@@ -578,6 +587,10 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
       });
     }
     for (auto& th : pool) th.join();  // phase barrier
+    if (options.after_phase) options.after_phase(phase);
+  }
+  for (const TraceOp& op : trace.ops) {
+    if (op.kind == TraceOpKind::kRequestErasure) request_ids_[op.seq] = request_ids[op.seq];
   }
   return records;
 }

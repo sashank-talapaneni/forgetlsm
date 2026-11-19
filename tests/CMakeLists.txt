@@ -75,3 +75,9 @@ add_test(NAME cli_smoke
 # Small driver for the trace replayer (fl_bench itself is phase P6).
 add_executable(forgetlsm_replay_driver replay_driver.cpp)
 target_link_libraries(forgetlsm_replay_driver PRIVATE forgetlsm_replay fl_warnings)
+
+# Gate 3: fl_bench replays a small generated trace in A-D (P6b).
+add_test(NAME fl_bench_small
+  COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/fl_bench_small.sh"
+          "$<TARGET_FILE:fl_bench>" "${CMAKE_SOURCE_DIR}/scripts/gen_traces.py")
+set_tests_properties(fl_bench_small PROPERTIES TIMEOUT 300)

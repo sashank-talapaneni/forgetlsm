@@ -17,7 +17,10 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -79,6 +82,9 @@ struct Trace {
   std::uint64_t seed = 0;
   std::vector<TraceOp> ops;  // in seq order
   int threads = 0;           // 1 + the highest thread number
+  // Optional header field start_day (ISO date): the simulated clock's first day. Readers
+  // that do not set the clock ignore it (ADR-18).
+  std::optional<Day> start_day;
 };
 
 // Payload bytes of ADR-9 item 4: [canary] + canonical JSON + hex filler to payload_size.
@@ -109,6 +115,9 @@ struct ReplayOptions {
   // Upper bound on worker threads (0 = one per trace thread). With fewer workers than
   // trace threads, worker w replays trace threads w, w + n, ... one after another.
   unsigned max_threads = 0;
+  // Called after each non-empty phase, before the next starts (fl_bench: flush and wait
+  // for compaction after load, Evaluation section 4).
+  std::function<void(Phase)> after_phase;
 };
 
 class Replayer {
@@ -117,10 +126,16 @@ class Replayer {
   Replayer(Store& store, SimClock& clock) : store_(store), clock_(clock) {}
   // Returns one record per line, in seq order.
   Result<std::vector<OpRecord>> Run(const Trace& trace, const ReplayOptions& options);
+  // steady_clock time (us since its epoch) that OpRecord::start_us counts from, and the
+  // request_id each request_erasure line got (seq -> id; 0 = failed). Valid after Run.
+  std::int64_t origin_steady_us() const { return origin_us_; }
+  const std::map<std::uint64_t, std::int64_t>& request_ids() const { return request_ids_; }
 
  private:
   Store& store_;
   SimClock& clock_;
+  std::int64_t origin_us_ = 0;
+  std::map<std::uint64_t, std::int64_t> request_ids_;
 };
 
 // Writes the latency CSV of Evaluation section 4: seq,thread,op,start_us,latency_us,status.
