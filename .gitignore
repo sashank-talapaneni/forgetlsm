@@ -5,3 +5,5 @@ results/
 *.log
 node_modules/
 __pycache__/
+bridge/.venv/
+bridge/work/
