@@ -220,7 +220,13 @@ std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJ
                                         db_->audit_meta()};
   bool skip = false;
   for (const CleanupJob& j : group) skip = SkipCompaction(j.request_id) || skip;
-  std::uint64_t calls = 0;
+  std::uint64_t calls = 0, escalations = 0;
+  auto co_escalate = [] {
+    rocksdb::CompactRangeOptions c;
+    c.bottommost_level_compaction = rocksdb::BottommostLevelCompaction::kForce;
+    c.exclusive_manual_compaction = false;
+    return c;
+  };
   if (!skip) {
     // D14: flush every column family and wait, then CompactRange (kForce) per range.
     rocksdb::FlushOptions fo;
@@ -257,6 +263,34 @@ std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJ
     }
   }
   if (!skip) {
+    // ADR-23 option (a): with many subjects tombstoned at once, files keep range deletions
+    // of other subjects that overlap this job's ranges, and the conservative rule (ADR-14
+    // item 3) fails the check. While the only failure is such a file, compact that file's
+    // whole key range (kForce) and look again; bounded, the counted check below decides.
+    for (int round = 0; round < 4; ++round) {
+      bool escalated = false;
+      for (const CleanupJob& j : group) {
+        const FileCheckResult pre = RunFileCheck(*db_, j.token, j.external_id, j.snapshot_floor);
+        if (!pre.range_deletion_hit) continue;
+        std::vector<rocksdb::LiveFileMetaData> live;
+        db_->raw()->GetLiveFilesMetaData(&live);
+        for (const auto& m : live) {
+          if (m.file_number != pre.hit_file) continue;
+          const int cf = m.column_family_name == "versions"        ? 0
+                         : m.column_family_name == "subject_index" ? 1
+                         : m.column_family_name == "policy_state"  ? 2
+                                                                   : 3;
+          rocksdb::Slice b(m.smallestkey), e(m.largestkey);
+          (void)db_->raw()->CompactRange(co_escalate(), cfs[cf], &b, &e);
+          ++calls;
+          ++escalations;
+          escalated = true;
+        }
+      }
+      if (!escalated) break;
+    }
+  }
+  if (!skip) {
     // The flush leaves the old WAL and the compaction leaves the input SSTs obsolete;
     // RocksDB deletes them later in the background. Re-enabling file deletions runs a
     // full obsolete-file scan and purge in this thread, so the check sees only files
@@ -266,6 +300,7 @@ std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJ
   {
     std::lock_guard<std::mutex> g(cr_->mu);
     cr_->stats.compact_range_calls += calls;
+    cr_->stats.escalated_compactions += escalations;
   }
   std::vector<CleanupJob> failed;
   for (const CleanupJob& j : group) {

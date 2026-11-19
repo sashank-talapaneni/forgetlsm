@@ -140,6 +140,8 @@ FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::
       ++r.hits;
       r.hit_file = f.file_number;
       r.detail = "range deletion in " + f.relative_filename;
+      r.range_deletion_hit = true;
+      r.hit_cf = f.column_family_name;
       return done(FileCheckOutcome::kSstHits);
     }
     std::unique_ptr<rocksdb::Iterator> it = reader.NewTableIterator();

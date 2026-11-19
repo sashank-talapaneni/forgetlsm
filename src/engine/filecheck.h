@@ -43,6 +43,10 @@ struct FileCheckResult {
   std::uint64_t entries_scanned = 0;  // SST entries read inside cleanup ranges
   std::uint64_t hits = 0;
   std::uint64_t hit_file = 0;         // file number of the first hit (SST or WAL)
+  // SST_HITS from the conservative range-deletion rule (ADR-14 item 3): the hit file holds
+  // range deletions and overlaps a cleanup range; its column family (ADR-23).
+  bool range_deletion_hit = false;
+  std::string hit_cf;
   std::int64_t duration_us = 0;       // steady_clock
   bool external_id_checked = false;
   std::string detail;                 // error text, or the hit location

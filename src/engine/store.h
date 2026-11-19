@@ -130,6 +130,7 @@ struct CleanupStats {
   std::uint64_t groups_started = 0;     // one per flush + compaction run
   std::uint64_t merged_groups = 0;      // runs that compacted two or more jobs as one span
   std::uint64_t compact_range_calls = 0;
+  std::uint64_t escalated_compactions = 0;  // whole-file CompactRange after a range-deletion hit (ADR-23)
   std::uint64_t checks_passed = 0;
   std::uint64_t checks_failed = 0;
   std::uint64_t deadline_missed = 0;

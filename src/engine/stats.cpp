@@ -97,6 +97,7 @@ std::string Store::StatisticsJson() const {
                                              {"groups_started", Num(c.groups_started)},
                                              {"merged_groups", Num(c.merged_groups)},
                                              {"compact_range_calls", Num(c.compact_range_calls)},
+                                             {"escalated_compactions", Num(c.escalated_compactions)},
                                              {"checks_passed", Num(c.checks_passed)},
                                              {"checks_failed", Num(c.checks_failed)},
                                              {"deadline_missed", Num(c.deadline_missed)},

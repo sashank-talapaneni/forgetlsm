@@ -94,3 +94,7 @@ set_tests_properties(demo PROPERTIES TIMEOUT 300)
 # P7b: PostgreSQL results catalogue (skipped when the database is not reachable).
 add_test(NAME catalogue COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/catalogue.sh" "$<TARGET_FILE:fl_bench>" "${CMAKE_SOURCE_DIR}")
 set_tests_properties(catalogue PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+
+# ADR-23 regression: 200 simultaneous erasures on a 10,000-subject dataset complete (C, D).
+add_test(NAME cleanup_burst COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/cleanup_burst.sh" "$<TARGET_FILE:fl_bench>" "${CMAKE_SOURCE_DIR}")
+set_tests_properties(cleanup_burst PROPERTIES TIMEOUT 600)
