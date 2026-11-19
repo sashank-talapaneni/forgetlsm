@@ -10,3 +10,9 @@
 # sites are suppressed: a race on ForgetLSM's own memory is still reported.
 race:rocksdb::MemTable::Add
 race:rocksdb::BinarySearchIndexReader::~BinarySearchIndexReader
+# Prompt 7 (P3b), 2026-11-19: same class as MemTable::Add above. In 1 of 40 repeats of
+# ErasureConcurrency.ReadsAndWritesDuringARequest, the WRITE was operator new[] inside
+# rocksdb::Arena::AllocateNewBlock (a memtable arena block, inlined into the memtable insert
+# so MemTable::Add is not on the stack) and the READ was RocksDB's own skiplist comparator
+# on that block in another writer. RocksDB-owned memory only.
+race:rocksdb::Arena::AllocateNewBlock

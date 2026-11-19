@@ -31,10 +31,10 @@ t1-full: build
 
 # ThreadSanitizer: our code and the tests instrumented, in build-tsan/ (RocksDB itself is
 # not instrumented; tests/tsan.supp explains the two RocksDB-internal suppressions).
-# Runs the store, lock, concurrency, failpoint and T3 tests.
+# Runs the store, lock, concurrency, failpoint, T3 and erasure (worker, recheck timer) tests.
 # setarch -R turns off address randomization, which TSan needs on newer kernels (also for
 # the build: CMake runs the test binary to discover the tests).
-TSAN_FILTER ?= Store*:Concurrency*:Failpoint*:StoreFailpoint*:PauseTest*:LockManager*:LockOrder*
+TSAN_FILTER ?= Store*:Concurrency*:Failpoint*:StoreFailpoint*:PauseTest*:LockManager*:LockOrder*:ErasureCheck*:Erasure*:T5*:T6*:T16*:T21*:Recheck*:Cancel*:Demo*:RestartFloor*
 # Full T4 crash profile: 200 SIGKILL runs, one child process at a time, under nice -n 10.
 # T4_RUNS=1-20 make t4-full runs only part of it; scripts/t4_batches.sh runs it in batches.
 t4-full: build

@@ -813,8 +813,10 @@ TEST(ErasureConcurrency, ManyRequestsWithConcurrentTriggers) {
           } else if (i % 4 == 1) {
             if (!store->release_hold(holds[i]).ok()) ++bad;
           } else if (i % 4 == 2) {
-            if (!store->release_hold(holds[i]).ok()) ++bad;
-            if (!store->set_retention(ext[i], rids[i], kMar10).ok()) ++bad;  // -> eligible
+            // set_retention first: once the hold is released the request may be authorized
+            // at once (the clock thread can be past Jun 30), and the Freeze then refuses it.
+            if (!store->set_retention(ext[i], rids[i], kMar10).ok()) ++bad;
+            if (!store->release_hold(holds[i]).ok()) ++bad;  // -> eligible
           } else {
             if (!store->insert_record(ext[i], kJan1, "y", kJan1, 0).ok()) ++bad;  // hold stays
           }
