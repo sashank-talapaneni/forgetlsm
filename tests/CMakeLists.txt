@@ -13,6 +13,7 @@ add_executable(forgetlsm_tests
   concurrency_test.cpp
   crash_test.cpp
   db_test.cpp
+  erasure_test.cpp
   differential_test.cpp
   failpoint_test.cpp
   keys_test.cpp

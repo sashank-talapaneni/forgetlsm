@@ -11,6 +11,7 @@
 #include <string>
 
 #include "engine/clock.h"
+#include "engine/failpoint.h"
 #include "engine/store.h"
 #include "test_util.h"
 
@@ -191,6 +192,68 @@ TEST(RestartFloor, NeverLowersAHigherFloor) {
   auto store = OpenStore(dir.sub("db"), false, clock, tx2);
   ASSERT_NE(store, nullptr);
   EXPECT_EQ(tx2.last(), high);
+}
+
+// P3b commit types (ADR-11 item 1): every Q write stores its T (request_id, per-state
+// timestamps, updated_at). The floor scan must find each one when it is the last stored T:
+// step 1 alone (a crash before step 2), step 2 POSTPONED, a recheck that rewrites the
+// reason, step 2+3 (AUTHORIZED, ACCESS_BLOCKED + X), cancel, resume.
+TEST(RestartFloor, CoversEveryErasureCommit) {
+  for (const char* last : {"request", "postponed", "reason_change", "blocked", "cancel", "resume"}) {
+    SCOPED_TRACE(last);
+    const std::string which = last;
+    TempDir dir("floor");
+    TxTime expected = 0;
+    {
+      SimClock clock(kJan1);
+      TxTimeSource tx(clock);
+      auto store = OpenStore(dir.sub("db"), true, clock, tx);
+      ASSERT_NE(store, nullptr);
+      const bool eligible = which == "blocked" || which == "resume";
+      auto rid = store->insert_record("A", kJan1, "a", eligible ? kJan1 : kJan1 + 100, 0).value();
+      if (which == "request") {
+        failpoint::ArmThrow("erasure.step1.after_write", 1);
+        EXPECT_THROW((void)store->request_erasure("A"), failpoint::FailpointThrow);
+        failpoint::DisarmAll();
+        expected = tx.last();
+        EXPECT_EQ(store->ListErasureRequests().value().at(0).request_id, expected);
+        ASSERT_TRUE(store->Close().ok());
+      } else {
+        auto id = store->request_erasure("A", which == "resume" ? StopAfter::kBlock : StopAfter::kNone).value();
+        store->WaitForErasureIdle();
+        if (which == "reason_change") {
+          ASSERT_TRUE(store->insert_record("A", kJan1, "b", kJan1 + 200, 0).ok());
+          store->WaitForErasureIdle();
+          EXPECT_EQ(store->erasure_status(id).value().q.updated_at, tx.last());
+        } else if (which == "cancel") {
+          ASSERT_TRUE(store->cancel_erasure(id).ok());
+        } else if (which == "resume") {
+          ASSERT_TRUE(store->resume_erasure(id).ok());
+          store->WaitForErasureIdle();
+        }
+        (void)rid;
+        expected = tx.last();
+        const auto st = store->erasure_status(id).value();
+        EXPECT_EQ(st.q.updated_at, expected) << st.ToString();
+        ASSERT_TRUE(store->Close().ok());
+      }
+    }
+    SimClock clock(kJan1);
+    TxTimeSource tx(clock);
+    auto store = OpenStore(dir.sub("db"), false, clock, tx);
+    ASSERT_NE(store, nullptr);
+    store->WaitForErasureIdle();
+    if (which == "request") {
+      // Recovery ran step 2 (POSTPONED) after the restart: its T is exactly the stored
+      // request_id + 1, so the floor on open was the request_id (the clock reads lower).
+      const auto all = store->ListErasureRequests().value();
+      ASSERT_EQ(all.size(), 1u);
+      EXPECT_EQ(all[0].q.postponed_at, expected + 1) << all[0].ToString();
+    } else {
+      EXPECT_EQ(store->ScanMaxTxTime().value(), expected);
+      EXPECT_EQ(tx.last(), expected);
+    }
+  }
 }
 
 }  // namespace
