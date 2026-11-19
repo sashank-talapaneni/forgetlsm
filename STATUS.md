@@ -1,6 +1,20 @@
 # STATUS
-Phase: P6a DONE (Prompt 12: A/B poller, inspect_files, T11-T13). make test 253/253, make tsan 95 clean, fresh clone of fb7cfa6 PASS. Prompts 8-12 job finished. Next = P6b (fl_bench driver, trace generator, statistics export, environment manifest; Gate 3 adds T17 and fl_bench A-D).
+Phase: P6b DONE, GATE 3 PASSED (Prompt 13). make test 258/258, make tsan 98 clean (twice), fresh clone of 4621544 PASS. Next = Prompt 14 (P7a: full CLI + serve protocol, docs/protocol.md).
 Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 13 ended (2026-11-19)
+- ADR-17: the snapshot check counts only snapshots older than the block commit (T13 steady-reads test); demo step 4 must list every blocker (PROMPT_PLAN Prompt 15 note); corrections inherit the record's canary; T17 (A-D).
+- ADR-18: Store::StatisticsJson, erasure milestones (steady_clock), logical bytes; fl_bench (latency.csv, erasure_timeline.csv, statistics.json, summary.json, manifest.json; poller on); scripts/gen_traces.py (presets default/small); tests/e2e/fl_bench_small.sh replays a small trace in A-D.
+- cli_smoke's P0 placeholder check ("fl_bench not implemented") now checks fl_bench's real error for a missing trace.
+- Deliberate failures (restored): old snapshot rule -> T13 steady-reads failed; R range kept -> T17 failed; correct not counted -> Stats failed; no request ids -> fl_bench_small failed.
+- tsan: two more RocksDB-internal suppressions (DBImpl::PurgeObsoleteFiles, PosixRandomAccessFile destructor), reasons in tests/tsan.supp.
+- Gate 3: make test 258/258; make tsan 98 passed, 0 warnings (twice); `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` on 4621544 -> PASS 258/258. CPU 59 C.
+- Try by hand: `python3 scripts/gen_traces.py --preset small --out /tmp/t.jsonl && build/src/bench/fl_bench --trace /tmp/t.jsonl --config D --out /tmp/runD --threads 3 && cat /tmp/runD/summary.json`
+
+## Next 3 steps (P7a)
+1. All CLI commands of spec section 10 on the Store (with --json), serve loop with the recheck and file-check pollers on.
+2. docs/protocol.md (one JSON object per line).
+3. CLI e2e tests.
 
 ## How Prompt 12 ended (2026-11-19)
 - cleanup.cpp: PollFileChecks + PollerLoop (StoreOptions.filecheck_poll_ms, opt-in), inspect_files. Failed A/B polls count no attempt. Replayer runs inspect_files. ADR-16.
@@ -8,11 +22,6 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Deliberate failures (restored): no WAL scan -> T12.BackgroundPoll failed; no SST hits -> FileCheck.InspectFiles failed.
 - Gate checks: make test 253/253; make tsan 95 passed, 0 warnings (fixed a test-only race: the injected clock in an audit test is now atomic); `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` on fb7cfa6 -> PASS 253/253. CPU 59 C.
 - Open questions: SNAPSHOT_OPEN starvation under continuous reads (ADR-14 item 5); demo step 4 text vs spec section 5 (since Prompt 7).
-
-## Next 3 steps (P6b)
-1. T17 (marker content after COMPLETED: dump every CF and the log).
-2. fl_bench: replays a trace in A-D (in-process), latency CSV, statistics export, environment manifest; scripts/gen_traces.py.
-3. Gate 3: T8 complete, T11, T12, T13, T17; fl_bench small trace in A-D.
 
 ## How Prompt 11 ended (2026-11-19)
 - src/engine/audit.{h,cpp}: JSON lines + SHA-256 chain, checkpoint, VerifyLog (5 reasons + first bad seq), AuditLog::Open continues the chain. Store: StoreOptions.log_dir, Emit in steps 1-7, cancel, holds, retention; RecoverAuditEvents (recovered=true); verify_log(). Replayer runs verify_log. ADR-15.

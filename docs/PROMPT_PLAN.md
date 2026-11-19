@@ -12,7 +12,7 @@
 |10|P5a|Cleanup scheduler|T14, T20|
 |11|P5b|Audit log, chain, checkpoint, verify, wire events|T19|
 |12|P6a|File check SST/WAL, background polling|T11-T13|
-|13|P6b|Stats export, fl_bench, trace generator, manifest|Gate 3|
+|13|P6b|Stats export, fl_bench, trace generator, manifest, T17, snapshot floor (ADR-17, ADR-18)|Gate 3 (passed 2026-11-19)|
 |14|P7a|Full CLI + serve protocol (docs/protocol.md)|CLI e2e|
 |15|P7b|demo.sh, demo.expected, PostgreSQL schema/loader, pilot runs|Core freeze Do not lock demo.expected until demo step 4 lists every blocker, matching the engine output (on 2027-03-15 that includes the advisory note, retention_until 2027-03-31; ADR-17 item 2).|
 |16|P8a|FastAPI bridge + API tests|API tests|
