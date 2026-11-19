@@ -7,6 +7,7 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -176,8 +177,8 @@ TEST(Audit, NoPayloadExternalIdOrRecordIdInTheLog) {
 
 TEST(Audit, CancelAndKeySkipAndCheckFailedAndDeadlineMissedEvents) {
   Env env(false);  // configuration C: KEY_REMOVAL_SKIPPED
-  std::int64_t now = kReal;
-  env.options.real_time_us = [&] { return now; };
+  std::atomic<std::int64_t> now{kReal};  // read by the worker threads
+  env.options.real_time_us = [&] { return now.load(); };
   env.options.cleanup_retry_ms = 20;
   env.Open();
   Store& s = *env.store;
