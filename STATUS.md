@@ -1,6 +1,13 @@
 # STATUS
-Phase: P6b DONE, GATE 3 PASSED (Prompt 13). make test 258/258, make tsan 98 clean (twice), fresh clone of 4621544 PASS. Next = Prompt 14 (P7a: full CLI + serve protocol, docs/protocol.md).
+Phase: P7a DONE (Prompt 14: full CLI + serve, docs/protocol.md). make test 261/261. Next = Prompt 15 (P7b) - BLOCKED on PostgreSQL (not installed; needs sudo apt). demo.sh/demo.expected can proceed; the loader cannot be run.
 Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 14 ended (2026-11-19)
+- src/cli/commands.{h,cpp} (shared executor), src/cli/main.cpp (CLI + serve), docs/protocol.md, ADR-19.
+- Engine additions (before the freeze): Store::describe_subject, StoreOptions.cleanup_start_paused (tests/describe_test.cpp).
+- tests/e2e/cli_e2e.sh: every command, usage errors (exit 2), --json (ids as strings), sim clock persistence, the demo flow incl. --hold-cleanup and a tampered log, serve (10 lines).
+- Deliberate failures: start-paused ignored -> Describe failed; serve id not echoed -> cli_e2e failed.
+- Try by hand: `F="build/src/cli/forgetlsm --db /tmp/d/db --keys /tmp/d/keys --log /tmp/d/log --clock sim"; $F insert --ext S000001 --valid-from 2027-01-01 --retention-until 2027-06-30 --payload '{"v":9.2}'; $F describe S000001`
 
 ## How Prompt 13 ended (2026-11-19)
 - ADR-17: the snapshot check counts only snapshots older than the block commit (T13 steady-reads test); demo step 4 must list every blocker (PROMPT_PLAN Prompt 15 note); corrections inherit the record's canary; T17 (A-D).
