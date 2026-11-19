@@ -198,3 +198,25 @@ Status: accepted (Working rule 1).
    - After the burst, foreground operations choose subjects uniformly among the other subjects. Otherwise reads of erased subjects (fast ERASED or NOT_FOUND returns) would mix into the read-latency metrics.
    - Presets: default (10,000 subjects, 120,000 load operations) and small (200 subjects, about 8,000 lines, for the Gate 3 test).
 5. Deferred to P9 (run_all.sh): the space-amplification sample at burst start (fl_bench writes statistics only at the end of observation), sync plus page-cache drop between runs, and three runs per cell.
+
+## ADR-19: CLI and serve (P7a, Prompt 14)
+1. One executor. src/cli/commands.cpp (library forgetlsm_cli) runs every operation for both the CLI and serve. It returns status, a JSON result and the text the CLI prints, so the presenter mode can show the CLI's exact output from a serve process. That matters because the bridge holds the database open, and RocksDB allows one process per directory.
+2. CLI argument syntax (spec section 10 fixes only the command words):
+   - Named flags (--ext, --record, --valid-from, --valid-to, --retention-until/--until, --payload, --policy-class, --v, --k, --scope, --days, --to, --stop-after).
+   - A positional for single-id commands (erase resume|status|cancel ID, hold release ID, erase request EXT, token-status TOKEN, inspect-files TOKEN).
+   - k accepts microseconds or a date (its midnight UTC, D12).
+   - Defaults: --clock real, --encrypt on, --cleanup prioritized.
+   - Exit status: 0 OK, 1 another engine status (a failed verify-log included), 2 usage.
+   - Arguments are checked in a fixed order, so the first missing one is named.
+3. Each CLI invocation is an open, a wait-until-idle, the operation, another wait-until-idle, and a close. A command therefore sees the resting state left by recovery, and demo step 7's "restart" is simply the next invocation.
+4. The simulated clock persists in <log>/sim_clock (one ISO date; tmp then rename). If the file is missing, the clock starts at --sim-start (default 2027-01-01). It goes in the log directory because the keys directory must hold only key files (demo step 8 lists it) and the database directory only RocksDB files.
+5. --hold-cleanup and StoreOptions.cleanup_start_paused open the store with the cleanup scheduler paused: jobs, including those recovery queues, wait. Demo steps 8-9 need this: erase resume runs steps 4-5, inspect-files shows positive hits, and the next normal invocation runs the cleanup job. serve exposes the same switch as cleanup_pause.
+6. Extra read-only commands for consoles. None changes stored state:
+   - describe / describe_subject: the token, records with retention_until and policy_class, and holds, under the shared lock and the erasure check (Store::describe_subject, new);
+   - erase list / list_requests;
+   - clock show / clock_now;
+   - log events / audit_events: the log's JSON lines; a line that no longer parses is returned raw and marked malformed;
+   - stats / statistics.
+7. JSON carries 64-bit ids (record_id, version_id, hold_id, request_id; about 4.6e17 for record ids) as decimal strings, because JavaScript numbers are exact only to 2^53. Transaction times are below 2^53 and stay numbers.
+8. Latency in erasure_status comes from this process's steady_clock milestones (ADR-18 item 2), per segment (authorized->blocked, blocked->key_removed, tombstoned->clean). It is null when a step ran in another process. In text these are "timing ..." lines, which the demo comparison masks. The spec's end-to-end latency metrics are fl_bench's. With stop_after=block, the demo's end-to-end interval would include the presenter's pause.
+9. serve turns on the file-check poller (1 s), and with --clock real the recheck poll (1 s). Requests run one at a time. "wait": false answers without waiting for idle. The protocol is in docs/protocol.md.

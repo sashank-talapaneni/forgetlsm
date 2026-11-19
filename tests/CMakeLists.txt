@@ -82,3 +82,7 @@ add_test(NAME fl_bench_small
   COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/fl_bench_small.sh"
           "$<TARGET_FILE:fl_bench>" "${CMAKE_SOURCE_DIR}/scripts/gen_traces.py")
 set_tests_properties(fl_bench_small PROPERTIES TIMEOUT 300)
+
+# P7a: the full CLI and the serve protocol (docs/protocol.md).
+add_test(NAME cli_e2e COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/cli_e2e.sh" "$<TARGET_FILE:forgetlsm>")
+set_tests_properties(cli_e2e PROPERTIES TIMEOUT 300)

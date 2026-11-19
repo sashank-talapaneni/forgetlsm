@@ -1,0 +1,100 @@
+# serve protocol (P7a, ADR-19)
+
+`forgetlsm --db DIR --keys DIR --log DIR [--clock real|sim] [--encrypt on|off] [--cleanup background|prioritized] serve`
+
+The process opens the store once, then reads **one JSON object per line** on stdin and writes **one JSON line** per request on stdout, in order. EOF on stdin closes the store and exits 0. Requests run one at a time. The FastAPI bridge (P8) is the only intended client; the CLI runs the same executor (`src/cli/commands.cpp`), so `text` is exactly what the CLI prints.
+
+In serve the file-check poller runs once per second (A, B). With `--clock real`, the recheck timer also polls once per second.
+
+## Request
+
+```json
+{"id": 7, "op": "read_bitemporal", "external_id": "S000001", "record_id": "460482969600000000", "v": "2027-03-05", "k": "2027-03-06"}
+```
+
+| Field | Meaning |
+|---|---|
+| op | Operation name (table below). Required |
+| id | Any JSON value; echoed back unchanged. Optional |
+| wait | Default true: after the operation, wait until the erasure worker and the cleanup scheduler are idle (as the CLI does). false = answer at once |
+| other fields | The operation's arguments |
+
+Argument types:
+- Dates are `"YYYY-MM-DD"`.
+- `k` is microseconds since the epoch (number or string), or a date, meaning its midnight UTC.
+- Ids (`record_id`, `hold_id`, `request_id`) are decimal strings or numbers.
+- `token` is 32 hex characters.
+- `payload` is a string, stored as given.
+
+## Response
+
+```json
+{"id": 7, "ok": true, "status": "OK", "message": "", "result": {...}, "text": "1 version(s)\nversion ..."}
+```
+
+`status` is one of:
+- `OK`, `NOT_FOUND`, `ERASED`, `SUBJECT_ERASING`, `INVALID_INTERVAL`, `TOO_MANY_VERSIONS`, `NOT_CANCELLABLE`, `ERROR` (spec section 3);
+- `USAGE`: a malformed line, an unknown op, or a bad or missing argument. `message` says which.
+
+`result` is null unless `ok`, except for `verify_log`, which returns its report with status `ERROR` when the log fails verification.
+
+**64-bit ids (record_id, version_id, hold_id, request_id) are JSON strings**, because they exceed 2^53. Transaction times (below 2^53) are numbers. An open valid end or transaction end is `null`.
+
+## Operations
+
+| op | Arguments | result |
+|---|---|---|
+| insert_record | external_id, valid_from, retention_until, payload, policy_class (0/1, default 0) | record_id |
+| correct | external_id, record_id, valid_from, valid_to (optional), payload | version_ids [] |
+| read_current | external_id, record_id | versions [1] |
+| read_valid_at | external_id, record_id, v | versions [1] |
+| read_known_at | external_id, record_id, k | versions [] |
+| read_bitemporal | external_id, record_id, v, k | versions [] |
+| history | external_id, record_id | versions [] |
+| set_retention | external_id, record_id, retention_until | {} |
+| place_hold | external_id, scope (SUBJECT/RECORD), record_id (RECORD only) | hold_id |
+| release_hold | hold_id | {} |
+| request_erasure | external_id, stop_after ("block", optional) | request_id |
+| resume_erasure, cancel_erasure | request_id | {} |
+| erasure_status | request_id | status object (below) |
+| list_requests | none | requests [status object] |
+| status_by_token | token | status ACTIVE/ERASED, request_id, state, erased_at, versions_erased |
+| verify_log | none | outcome, ok, events, seq (first bad), detail |
+| inspect_files | token | outcome, passed, files_scanned, entries_scanned, hits, external_id_checked, duration_us, detail |
+| advance_clock | days or to (a date after today); `--clock sim` only | today |
+| clock_now | none | today, simulated |
+| describe_subject | external_id | external_id, token, records [{record_id, retention_until, policy_class}], holds [{hold_id, scope, record_id, placed_at, released_at, active}] |
+| audit_events | after_seq (default 0), limit (default 1000) | events: the log's JSON lines, in order. A line that does not parse is returned as {line, raw, malformed: true} |
+| statistics | none | Store::StatisticsJson (ADR-18) |
+| cleanup_pause | paused (default true) | paused. While paused, cleanup jobs queue but do not start (demo step 9) |
+
+A version is {record_id, version_id, valid_start, valid_end, tx_start, tx_end, payload}.
+
+The erasure status object has these fields:
+- request_id, token, state, paused, stop_after_block, needs_attention, attempt;
+- recheck_day, blockers [{reason RETENTION_ACTIVE, record_id, retention_until} or {reason HOLD_ACTIVE, hold_id, scope, record_id}];
+- timestamps {requested_at, postponed_at, authorized_at, blocked_at, key_removed_at, tombstoned_at, completed_at, cancelled_at}: transaction times, or null;
+- key_removal_skipped, deadline_real_us, last_error;
+- latency_us {authorized_to_blocked, blocked_to_key_removed, authorized_to_key_removed, tombstoned_to_clean, authorized_to_clean}: steady_clock microseconds, measured in this process only (null when a step ran in another process).
+
+## CLI mapping
+
+| CLI | op |
+|---|---|
+| `insert --ext ID --valid-from D --retention-until D --payload TEXT [--policy-class N]` | insert_record |
+| `correct --ext ID --record RID --valid-from D [--valid-to D] --payload TEXT` | correct |
+| `read --mode current\|valid\|known\|bitemporal\|history --ext ID --record RID [--v D] [--k K]` | read_* / history |
+| `retention set --ext ID --record RID --until D` | set_retention |
+| `hold place --ext ID --scope S [--record RID]`, `hold release HOLD_ID` | place_hold, release_hold |
+| `erase request ID [--stop-after block]`, `erase resume\|status\|cancel REQUEST_ID`, `erase list` | request/resume/status/cancel, list_requests |
+| `token-status TOKEN`, `verify-log`, `inspect-files TOKEN` | status_by_token, verify_log, inspect_files |
+| `clock advance --days N\|--to D`, `clock show` | advance_clock, clock_now |
+| `describe ID`, `log events [--after-seq N] [--limit N]`, `stats` | describe_subject, audit_events, statistics |
+
+`--json` prints the response object (without `id`) instead of `text`.
+
+Exit status: 0 for OK, 1 for any other engine status (including a failed verify-log), 2 for usage or setup errors.
+
+Each CLI invocation is a full open and close of the store, and it waits for the erasure worker to be idle both before and after the operation. `--hold-cleanup` opens with the cleanup scheduler paused.
+
+With `--clock sim`, the simulated day is stored in `<log>/sim_clock`, starting at `--sim-start` (default 2027-01-01).
