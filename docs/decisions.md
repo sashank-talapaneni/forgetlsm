@@ -97,3 +97,18 @@ Decisions:
 3. Cache: in-memory LRU of at most 4,096 keys; evicted or dropped keys are zeroed with OPENSSL_cleanse. Step 3 drops the subject's key from the cache.
 4. Errors: a missing key file reads as NOT_FOUND "no key for subject"; a failed tag check (modified ciphertext, tag, nonce or associated data) as ERROR "payload authentication failed"; enc = 0 under encryption and enc = 1 without it are errors.
 5. Selection: StoreOptions.encrypt (default off) and keys_dir, chosen at open. keys_dir must neither be inside nor contain the database directory (D9: outside RocksDB). StoreOptions.cleanup (background or prioritized) carries the other D19 flag; together they give configurations A-D.
+
+## ADR-13: Erasure steps 4-5, configurations A-D, Gate-2 test choices (P4b, Prompt 9)
+
+Status: accepted (Working rule 1: recommended option taken, no stop).
+
+1. M value (audit_meta, key 'M'‖token): 40 bytes = token (16) | request_id i64 | erased_at i64 (the tombstone batch's T) | versions_erased u64 (S.version_count at step 5). Written in the tombstone batch; read by `status_by_token`.
+2. The X entry's state follows the Q state from step 3 on (written in the same batch as each Q change).
+3. Configurations A and C (encryption off): step 4 has no key to remove; it still commits KEY_REMOVED with key_removed_at, so the Q layout and state machine are the same in all configurations. The skip is visible only in the audit event (Prompt 11).
+4. Step 4 runs under the subject's exclusive lock: Remove the key file (zeros, fsync, unlink, fsync dir; a missing file counts as removed, so a crash between remove and commit recovers), then commit KEY_REMOVED. Step 5 takes the external-ID stripe, then the subject lock (ADR-8 order), and commits one WriteBatch: DeleteRange over versions, V, R and H; Delete E and S; Put M; Q = CLEANUP_PENDING with tombstoned_at; X.
+5. The external ID is kept only in memory (per request) after step 5, for the cleanup file check (D22); it is never written back to disk.
+6. Failpoints: erasure.step4.{before_write, after_remove, after_write}, erasure.step5.{before_write, after_write}, in addition to ADR-11's step 1-3 points. T8 kills a child process with SIGKILL at each of the eleven points, encryption on and off (22 runs).
+7. Test labels: the roadmap's P5 gate names T14 and T20 for the scheduler and T19 for the audit log, but evaluation.md's content is T19/T20 = scheduler and T14 = audit. Tests are assigned by content (the docs win).
+8. Until the cleanup scheduler exists (Prompt 10), erasure tests rest at CLEANUP_PENDING (kRest).
+9. T9 uses ConcurrencyThreads() writers (FL_JOBS, minimum 2) instead of eight (ADR-8 item 7, thermal cap). Writers run until the erasure finishes; the version scan just before step 5 reads raw version keys (the key is already removed in config B/D, so a decrypting read is impossible there).
+10. Replayer: all spec section 3 operations except verify_log and inspect_files (Prompts 11-12). In deterministic mode it waits for the erasure worker to go idle after each line, outside the timed span, so request states are deterministic (T15). Erasure traces use retention within 60 days of the base date so requests reach several states.

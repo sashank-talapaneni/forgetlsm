@@ -13,6 +13,7 @@ add_executable(forgetlsm_tests
   concurrency_test.cpp
   crash_test.cpp
   db_test.cpp
+  erasure_keys_test.cpp
   erasure_test.cpp
   differential_test.cpp
   failpoint_test.cpp
@@ -34,8 +35,12 @@ add_executable(forgetlsm_tests
 )
 target_link_libraries(forgetlsm_tests PRIVATE forgetlsm_engine forgetlsm_replay GTest::gtest_main fl_warnings)
 target_compile_definitions(forgetlsm_tests PRIVATE FL_CRASH_CHILD="$<TARGET_FILE:forgetlsm_crash_child>"
+  FL_ERASURE_CRASH_CHILD="$<TARGET_FILE:forgetlsm_erasure_crash_child>"
   FL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
-add_dependencies(forgetlsm_tests forgetlsm_crash_child)
+add_dependencies(forgetlsm_tests forgetlsm_crash_child forgetlsm_erasure_crash_child)
+# T8 crash child (erasure steps): SIGKILLs itself at a named erasure failpoint.
+add_executable(forgetlsm_erasure_crash_child erasure_crash_child.cpp)
+target_link_libraries(forgetlsm_erasure_crash_child PRIVATE forgetlsm_engine fl_warnings)
 # A deadlock shows up as a timeout instead of a hang.
 gtest_discover_tests(forgetlsm_tests DISCOVERY_TIMEOUT 60 PROPERTIES TIMEOUT 600)
 

@@ -199,7 +199,8 @@ TEST(RestartFloor, NeverLowersAHigherFloor) {
 // step 1 alone (a crash before step 2), step 2 POSTPONED, a recheck that rewrites the
 // reason, step 2+3 (AUTHORIZED, ACCESS_BLOCKED + X), cancel, resume.
 TEST(RestartFloor, CoversEveryErasureCommit) {
-  for (const char* last : {"request", "postponed", "reason_change", "blocked", "cancel", "resume"}) {
+  for (const char* last : {"request", "postponed", "reason_change", "blocked", "cancel", "resume",
+                           "key_removed", "tombstone"}) {
     SCOPED_TRACE(last);
     const std::string which = last;
     TempDir dir("floor");
@@ -209,9 +210,19 @@ TEST(RestartFloor, CoversEveryErasureCommit) {
       TxTimeSource tx(clock);
       auto store = OpenStore(dir.sub("db"), true, clock, tx);
       ASSERT_NE(store, nullptr);
-      const bool eligible = which == "blocked" || which == "resume";
+      const bool eligible = which == "blocked" || which == "resume" || which == "key_removed" || which == "tombstone";
       auto rid = store->insert_record("A", kJan1, "a", eligible ? kJan1 : kJan1 + 100, 0).value();
-      if (which == "request") {
+      if (which == "key_removed") {
+        // The worker "crashes" just before step 5: the last commit is step 4's.
+        failpoint::ArmThrow("erasure.step5.before_write", 1);
+        auto id = store->request_erasure("A").value();
+        store->WaitForErasureIdle();
+        failpoint::DisarmAll();
+        EXPECT_TRUE(store->ErasureWorkerCrashed());
+        expected = tx.last();
+        EXPECT_EQ(store->erasure_status(id).value().q.key_removed_at, expected);
+        ASSERT_TRUE(store->Close().ok());
+      } else if (which == "request") {
         failpoint::ArmThrow("erasure.step1.after_write", 1);
         EXPECT_THROW((void)store->request_erasure("A"), failpoint::FailpointThrow);
         failpoint::DisarmAll();
@@ -243,7 +254,13 @@ TEST(RestartFloor, CoversEveryErasureCommit) {
     auto store = OpenStore(dir.sub("db"), false, clock, tx);
     ASSERT_NE(store, nullptr);
     store->WaitForErasureIdle();
-    if (which == "request") {
+    if (which == "key_removed") {
+      // Recovery ran step 5 after the restart at exactly floor + 1.
+      const auto all = store->ListErasureRequests().value();
+      ASSERT_EQ(all.size(), 1u);
+      EXPECT_EQ(all[0].q.tombstoned_at, expected + 1) << all[0].ToString();
+      EXPECT_EQ(store->status_by_token(all[0].q.token).value().erased_at, expected + 1) << "M carries the same T";
+    } else if (which == "request") {
       // Recovery ran step 2 (POSTPONED) after the restart: its T is exactly the stored
       // request_id + 1, so the floor on open was the request_id (the clock reads lower).
       const auto all = store->ListErasureRequests().value();
