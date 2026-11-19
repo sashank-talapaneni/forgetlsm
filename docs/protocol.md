@@ -98,3 +98,22 @@ Exit status: 0 for OK, 1 for any other engine status (including a failed verify-
 Each CLI invocation is a full open and close of the store, and it waits for the erasure worker to be idle both before and after the operation. `--hold-cleanup` opens with the cleanup scheduler paused.
 
 With `--clock sim`, the simulated day is stored in `<log>/sim_clock`, starting at `--sim-start` (default 2027-01-01).
+
+## Bridge HTTP API (P8a, ADR-24)
+
+Start: `bridge/.venv/bin/python -m forgetlsm_bridge [--port 8765] [--workdir bridge/work] [--keep]` (from `bridge/`). It runs `forgetlsm session` (config D, simulated clock) and relays commands. Every engine reply has the form `{"command", "rc", "ok", "status", "message", "text", "result"}`, where `command` is the CLI line as typed and `text` is exactly what the CLI prints.
+
+| Method and path | Body or query | Answer |
+|---|---|---|
+| GET /api/state | | engine config (A-D), today, erasure requests, demo progress, last audit seq |
+| GET /api/query | `ext` | `{"subject": describe reply, "records": [{"record", "history": reply}]}` |
+| GET /api/query | `ext, record, mode[, v][, k]` | one read reply; v for valid/bitemporal, k (date or µs) for known/bitemporal |
+| POST /api/erasure | `{"ext", "stop_after_block": bool}` | `{"request": reply, "status": reply}` |
+| GET /api/erasure/{id} | | status reply |
+| DELETE /api/erasure/{id} | | cancel reply |
+| POST /api/verify | | `{"verify": reply, "events": [audit events]}` |
+| POST /api/demo/{n} | n = 1..10 in order; 0 restarts | `{"step", "title", "lines", "commands", "next"}`; step 10 adds `transcript` |
+| WS /api/events | | `hello`, then `command` (each reply) and `audit` (each new event) messages |
+| GET /api/results/{E1..E6, PILOT} | | `{"experiment", "measured": true, "runs": [{"run", "summary", "files"}]}` |
+
+Errors: 400 `{"error": {"code": "INVALID_INPUT", "field", "message"}}`; 404 `NO_RESULTS`; 409 `DEMO_ORDER`; 503 `ENGINE_UNAVAILABLE`. Engine statuses such as NOT_FOUND or ERASED are 200 replies with `ok: false`.

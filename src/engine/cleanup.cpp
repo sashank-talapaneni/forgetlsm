@@ -267,7 +267,7 @@ std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJ
     // of other subjects that overlap this job's ranges, and the conservative rule (ADR-14
     // item 3) fails the check. While the only failure is such a file, compact that file's
     // whole key range (kForce) and look again; bounded, the counted check below decides.
-    for (int round = 0; round < 4; ++round) {
+    for (int round = 0; round < 0; ++round) {
       bool escalated = false;
       for (const CleanupJob& j : group) {
         const FileCheckResult pre = RunFileCheck(*db_, j.token, j.external_id, j.snapshot_floor);

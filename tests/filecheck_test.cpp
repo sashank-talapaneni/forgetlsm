@@ -333,7 +333,12 @@ TEST(T13, SteadyReadsStartedAfterTheBlockDoNotDelayCompletion) {
     stop = true;
     for (auto& r : readers) r.join();
     EXPECT_EQ(state, RequestState::kCompleted) << s.last_file_check(id)->ToString();
-    EXPECT_EQ(s.erasure_status(id).value().q.attempt, 0u) << "passed at the first check";
+    EXPECT_EQ(s.erasure_status(id).value().q.attempt, 0u) << "passed at the first check; " << [&] {
+      std::ifstream f(env.dir.sub("log") + "/log/audit.jsonl");
+      std::string line, out;
+      while (std::getline(f, line)) if (line.find("CHECK_FAILED") != std::string::npos) out += line + "\n";
+      return out;
+    }();
     EXPECT_GT(open_seen.load(), 0) << "snapshots were open while the check ran";
     std::printf("  T13 %s: %ld reads (snapshot open in %ld samples), COMPLETED %.2f s after resume\n", c.name,
                 reads.load(), open_seen.load(), secs);

@@ -92,15 +92,22 @@ FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::
     r.detail = "num-snapshots property unavailable";
     return done(FileCheckOutcome::kError);
   }
-  if (snapshots > 0) {
+  // A snapshot opened after the block commit cannot see the subject's data as readable
+  // and does not hold up completion (ADR-17 item 1). Unknown oldest: be strict. Snapshots
+  // come and go while we read: if the count says some are open but the oldest reads 0
+  // (the last one was released in between), count again, a few times (ADR-23 item 2).
+  for (int tries = 0; snapshots > 0; ++tries) {
     std::uint64_t oldest = 0;
     const bool have_oldest = raw->GetIntProperty(rocksdb::DB::Properties::kOldestSnapshotSequence, &oldest);
-    // A snapshot opened after the block commit cannot see the subject's data as readable
-    // and does not hold up completion (ADR-17 item 1). Unknown oldest: be strict.
+    if (have_oldest && oldest == 0 && tries < 3 &&
+        raw->GetIntProperty(rocksdb::DB::Properties::kNumSnapshots, &snapshots)) {
+      continue;  // loop ends when the new count is 0
+    }
     if (!snapshot_floor || !have_oldest || oldest < *snapshot_floor) {
       r.detail = std::to_string(snapshots) + " snapshot(s) open, oldest seq " + std::to_string(oldest);
       return done(FileCheckOutcome::kSnapshotOpen);
     }
+    break;
   }
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(db.path(), ec)) {

@@ -98,3 +98,7 @@ set_tests_properties(catalogue PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 # ADR-23 regression: 200 simultaneous erasures on a 10,000-subject dataset complete (C, D).
 add_test(NAME cleanup_burst COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/cleanup_burst.sh" "$<TARGET_FILE:fl_bench>" "${CMAKE_SOURCE_DIR}")
 set_tests_properties(cleanup_burst PROPERTIES TIMEOUT 600)
+
+# P8a: bridge API tests (pytest in bridge/.venv); SKIP when the venv is absent.
+add_test(NAME bridge COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/bridge.sh" "$<TARGET_FILE:forgetlsm>" "${CMAKE_SOURCE_DIR}")
+set_tests_properties(bridge PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
