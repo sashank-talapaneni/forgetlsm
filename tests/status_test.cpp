@@ -17,6 +17,7 @@ TEST(Status, CodeNamesMatchSpecStrings) {
   EXPECT_STREQ(forgetlsm::CodeName(Code::kSubjectErasing), "SUBJECT_ERASING");
   EXPECT_STREQ(forgetlsm::CodeName(Code::kInvalidInterval), "INVALID_INTERVAL");
   EXPECT_STREQ(forgetlsm::CodeName(Code::kTooManyVersions), "TOO_MANY_VERSIONS");
+  EXPECT_STREQ(forgetlsm::CodeName(Code::kNotCancellable), "NOT_CANCELLABLE");
   EXPECT_STREQ(forgetlsm::CodeName(Code::kError), "ERROR");
 }
 

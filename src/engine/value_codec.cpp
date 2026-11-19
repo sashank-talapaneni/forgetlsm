@@ -120,6 +120,7 @@ const char* RequestStateName(RequestState s) {
     case RequestState::kKeyRemoved: return "KEY_REMOVED";
     case RequestState::kCleanupPending: return "CLEANUP_PENDING";
     case RequestState::kCompleted: return "COMPLETED";
+    case RequestState::kCancelled: return "CANCELLED";
   }
   return "?";
 }
@@ -164,6 +165,91 @@ Result<BlockedValue> DecodeBlockedValue(std::string_view b) {
   x.request_id = GetLE<std::int64_t>(b, 0);
   x.state = static_cast<RequestState>(state);
   return x;
+}
+
+std::uint8_t RequestValue::reason_code() const {
+  std::uint8_t c = 0;
+  for (const RequestBlocker& b : blockers) c |= (b.kind == 0 ? 1 : 2);
+  return c;
+}
+
+bool operator==(const RequestValue& a, const RequestValue& b) {
+  return a.token == b.token && a.state == b.state && a.stop_after_block == b.stop_after_block &&
+         a.needs_attention == b.needs_attention && a.requested_at == b.requested_at &&
+         a.postponed_at == b.postponed_at && a.authorized_at == b.authorized_at &&
+         a.blocked_at == b.blocked_at && a.key_removed_at == b.key_removed_at &&
+         a.tombstoned_at == b.tombstoned_at && a.completed_at == b.completed_at &&
+         a.cancelled_at == b.cancelled_at && a.updated_at == b.updated_at && a.deadline == b.deadline &&
+         a.attempt == b.attempt && a.recheck_day == b.recheck_day && a.last_error == b.last_error &&
+         a.blockers == b.blockers;
+}
+
+std::string Encode(const RequestValue& q) {
+  std::string out;
+  out.reserve(kRequestValueFixedSize + q.blockers.size() * kRequestBlockerSize);
+  out.append(reinterpret_cast<const char*>(q.token.data()), q.token.size());
+  out.push_back(static_cast<char>(q.state));
+  out.push_back(static_cast<char>((q.stop_after_block ? 1 : 0) | (q.needs_attention ? 2 : 0)));
+  for (TxTime t : {q.requested_at, q.postponed_at, q.authorized_at, q.blocked_at, q.key_removed_at,
+                   q.tombstoned_at, q.completed_at, q.cancelled_at, q.updated_at}) {
+    PutLE<std::int64_t>(&out, t);
+  }
+  PutLE<std::int64_t>(&out, q.deadline);
+  PutLE<std::uint32_t>(&out, q.attempt);
+  out.push_back(static_cast<char>(q.reason_code()));
+  PutLE<std::int32_t>(&out, q.recheck_day);
+  out.push_back(static_cast<char>(q.last_error));
+  for (const RequestBlocker& b : q.blockers) {
+    out.push_back(static_cast<char>(b.kind));
+    PutLE<std::uint64_t>(&out, b.record_id);
+    PutLE<std::int32_t>(&out, b.retention_until);
+    PutLE<std::int64_t>(&out, b.hold_id);
+    out.push_back(static_cast<char>(b.scope));
+  }
+  return out;
+}
+
+Result<RequestValue> DecodeRequestValue(std::string_view b) {
+  if (b.size() < kRequestValueFixedSize || (b.size() - kRequestValueFixedSize) % kRequestBlockerSize != 0) {
+    return Status::Error("Q value has " + std::to_string(b.size()) + " bytes, want 108 + 22N");
+  }
+  RequestValue q;
+  std::memcpy(q.token.data(), b.data(), q.token.size());
+  const auto state = static_cast<std::uint8_t>(b[16]);
+  if (state < 1 || state > 8) return Status::Error("Q value: state " + std::to_string(state) + " is not 1..8");
+  q.state = static_cast<RequestState>(state);
+  const auto flags = static_cast<std::uint8_t>(b[17]);
+  if (flags & ~3u) return Status::Error("Q value: unknown flag bits " + std::to_string(flags));
+  q.stop_after_block = flags & 1;
+  q.needs_attention = flags & 2;
+  TxTime* ts[] = {&q.requested_at, &q.postponed_at, &q.authorized_at, &q.blocked_at, &q.key_removed_at,
+                  &q.tombstoned_at, &q.completed_at, &q.cancelled_at, &q.updated_at};
+  std::size_t pos = 18;
+  for (TxTime* t : ts) {
+    *t = GetLE<std::int64_t>(b, pos);
+    pos += 8;
+  }
+  q.deadline = GetLE<std::int64_t>(b, 90);
+  q.attempt = GetLE<std::uint32_t>(b, 98);
+  const auto reason = static_cast<std::uint8_t>(b[102]);
+  q.recheck_day = GetLE<std::int32_t>(b, 103);
+  q.last_error = static_cast<std::uint8_t>(b[107]);
+  if (q.last_error > 1) return Status::Error("Q value: last_error " + std::to_string(q.last_error) + " is not 0 or 1");
+  for (pos = kRequestValueFixedSize; pos < b.size(); pos += kRequestBlockerSize) {
+    RequestBlocker r;
+    r.kind = static_cast<std::uint8_t>(b[pos]);
+    r.record_id = GetLE<std::uint64_t>(b, pos + 1);
+    r.retention_until = GetLE<std::int32_t>(b, pos + 9);
+    r.hold_id = GetLE<std::int64_t>(b, pos + 13);
+    r.scope = static_cast<std::uint8_t>(b[pos + 21]);
+    if (r.kind > 1) return Status::Error("Q value: blocker kind " + std::to_string(r.kind) + " is not 0 or 1");
+    if (r.scope > 1) return Status::Error("Q value: blocker scope " + std::to_string(r.scope) + " is not 0 or 1");
+    q.blockers.push_back(r);
+  }
+  if (reason != q.reason_code()) {
+    return Status::Error("Q value: reason_code " + std::to_string(reason) + " does not match the blockers");
+  }
+  return q;
 }
 
 }  // namespace forgetlsm::values

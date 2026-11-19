@@ -193,5 +193,84 @@ TEST(ValueCodec, BlockedValueRoundTripAndBytes) {
   EXPECT_STREQ(HoldScopeName(HoldScope::kSubject), "SUBJECT");
 }
 
+// Q value (ADR-11 item 1): 108-byte head + 22 bytes per blocker, little-endian.
+RequestValue SampleRequest() {
+  RequestValue q;
+  for (std::size_t i = 0; i < q.token.size(); ++i) q.token[i] = static_cast<std::uint8_t>(0xA0 + i);
+  q.state = RequestState::kPostponed;
+  q.stop_after_block = true;
+  q.requested_at = 1804636800000001;
+  q.postponed_at = 1804636800000002;
+  q.updated_at = 1804636800000009;
+  q.deadline = 1700000000123456;
+  q.attempt = 3;
+  q.recheck_day = 20999;
+  q.last_error = 1;
+  q.blockers.push_back({0, 1804636800000000ull << 8, 20999, 0, 0});
+  q.blockers.push_back({1, 0, 0, 1804636800000005, 0});
+  q.blockers.push_back({1, 77, 0, 1804636800000006, 1});
+  return q;
+}
+
+TEST(ValueCodec, RequestValueRoundTripAndBytes) {
+  const RequestValue q = SampleRequest();
+  const std::string b = Encode(q);
+  ASSERT_EQ(b.size(), kRequestValueFixedSize + 3 * kRequestBlockerSize);
+  EXPECT_EQ(kRequestValueFixedSize, 108u);
+  EXPECT_EQ(kRequestBlockerSize, 22u);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[0]), 0xA0);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[16]), 2) << "state POSTPONED";
+  EXPECT_EQ(static_cast<std::uint8_t>(b[17]), 1) << "flags: bit0 stop_after_block";
+  EXPECT_EQ(static_cast<std::uint8_t>(b[18]), 0x01) << "requested_at little-endian";
+  // Not reached = INT64_MIN: authorized_at (offset 34) is 00..00 80.
+  EXPECT_EQ(static_cast<std::uint8_t>(b[34]), 0x00);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[41]), 0x80);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[98]), 3) << "attempt";
+  EXPECT_EQ(static_cast<std::uint8_t>(b[102]), 0x03) << "reason_code = RETENTION | HOLD, from the blockers";
+  EXPECT_EQ(static_cast<std::uint8_t>(b[107]), 1) << "last_error";
+  auto d = DecodeRequestValue(b);
+  ASSERT_TRUE(d.ok()) << d.status().ToString();
+  EXPECT_EQ(d.value(), q);
+  EXPECT_EQ(d.value().reason_code(), 3);
+
+  RequestValue empty;
+  empty.state = RequestState::kRequested;
+  EXPECT_EQ(Encode(empty).size(), 108u);
+  EXPECT_EQ(DecodeRequestValue(Encode(empty)).value(), empty);
+  EXPECT_EQ(empty.recheck_day, kOpenValidEnd) << "recheck_day none = INT32_MAX";
+  EXPECT_EQ(empty.authorized_at, kNoTxTime) << "not reached = INT64_MIN";
+}
+
+TEST(ValueCodec, RequestValueRejectsBadBytes) {
+  const std::string b = Encode(SampleRequest());
+  EXPECT_FALSE(DecodeRequestValue(b.substr(0, 107)).ok());
+  EXPECT_FALSE(DecodeRequestValue(b + "x").ok()) << "size must be 108 + 22N";
+  for (int state : {0, 9, 255}) {
+    std::string bad = b;
+    bad[16] = static_cast<char>(state);
+    EXPECT_FALSE(DecodeRequestValue(bad).ok()) << state;
+  }
+  std::string cancelled = b;
+  cancelled[16] = 8;
+  ASSERT_TRUE(DecodeRequestValue(cancelled).ok()) << "8 = CANCELLED is a Q state (ADR-11 item 2)";
+  EXPECT_EQ(DecodeRequestValue(cancelled).value().state, RequestState::kCancelled);
+  std::string flags = b;
+  flags[17] = 4;
+  EXPECT_FALSE(DecodeRequestValue(flags).ok()) << "unknown flag bit";
+  std::string reason = b;
+  reason[102] = 1;
+  EXPECT_FALSE(DecodeRequestValue(reason).ok()) << "reason_code must match the blocker list";
+  std::string kind = b;
+  kind[108] = 2;
+  EXPECT_FALSE(DecodeRequestValue(kind).ok()) << "blocker kind 0 or 1";
+  std::string scope = b;
+  scope[108 + 22 + 21] = 2;
+  EXPECT_FALSE(DecodeRequestValue(scope).ok()) << "blocker scope 0 or 1";
+  std::string err = b;
+  err[107] = 2;
+  EXPECT_FALSE(DecodeRequestValue(err).ok()) << "last_error 0 or 1";
+  EXPECT_STREQ(RequestStateName(RequestState::kCancelled), "CANCELLED");
+}
+
 }  // namespace
 }  // namespace forgetlsm::values

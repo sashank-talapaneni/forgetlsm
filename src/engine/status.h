@@ -17,11 +17,12 @@ enum class Code {
   kSubjectErasing,
   kInvalidInterval,
   kTooManyVersions,
+  kNotCancellable,  // cancel_erasure on a request that is not POSTPONED (spec 3, ADR-11)
   kError,  // generic error; details are in the message
 };
 
 // "OK", "NOT_FOUND", "ERASED", "SUBJECT_ERASING", "INVALID_INTERVAL",
-// "TOO_MANY_VERSIONS", "ERROR".
+// "TOO_MANY_VERSIONS", "NOT_CANCELLABLE", "ERROR".
 const char* CodeName(Code code);
 
 class Status {
@@ -40,6 +41,9 @@ class Status {
   }
   static Status TooManyVersions(std::string msg = {}) {
     return {Code::kTooManyVersions, std::move(msg)};
+  }
+  static Status NotCancellable(std::string msg = {}) {
+    return {Code::kNotCancellable, std::move(msg)};
   }
   static Status Error(std::string msg) { return {Code::kError, std::move(msg)}; }
 

@@ -10,6 +10,12 @@
 //   V         empty
 //   H         scope u8 | record_id u64 | placed_at i64 | released_at i64  (25 bytes, ADR-10)
 //   X         request_id u64 | state u8                                   (9 bytes, ADR-10)
+//   Q         token 16 | state u8 | flags u8 | requested_at, postponed_at, authorized_at,
+//             blocked_at, key_removed_at, tombstoned_at, completed_at, cancelled_at,
+//             updated_at i64 | deadline i64 | attempt u32 | reason_code u8 |
+//             recheck_day i32 | last_error u8          (108 bytes, ADR-11 item 1)
+//             then per blocker: kind u8 | record_id u64 | retention_until i32 |
+//             hold_id i64 | scope u8                   (22 bytes each)
 #pragma once
 
 #include <array>
@@ -17,6 +23,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "engine/clock.h"
 #include "engine/status.h"
@@ -30,6 +37,8 @@ constexpr std::size_t kSubjectValueFixedSize = 8 + 8 + 8;                       
 constexpr std::size_t kRetentionValueSize = 4 + 1;                                            // 5
 constexpr std::size_t kHoldValueSize = 1 + 8 + 8 + 8;                                         // 25
 constexpr std::size_t kBlockedValueSize = 8 + 1;                                              // 9
+constexpr std::size_t kRequestValueFixedSize = 16 + 1 + 1 + 9 * 8 + 8 + 4 + 1 + 4 + 1;           // 108
+constexpr std::size_t kRequestBlockerSize = 1 + 8 + 4 + 8 + 1;                                // 22
 
 // Hold scope (spec section 2 H entry; codes ADR-10).
 enum class HoldScope : std::uint8_t { kSubject = 0, kRecord = 1 };
@@ -44,6 +53,7 @@ enum class RequestState : std::uint8_t {
   kKeyRemoved = 5,
   kCleanupPending = 6,
   kCompleted = 7,
+  kCancelled = 8,  // Q only, never in an X entry (ADR-11 item 2)
 };
 const char* RequestStateName(RequestState s);  // "REQUESTED", ...
 
@@ -125,5 +135,50 @@ struct BlockedValue {
 };
 std::string Encode(const BlockedValue& x);
 Result<BlockedValue> DecodeBlockedValue(std::string_view bytes);  // exactly 9 bytes, state 1..7
+
+// One stored postponement blocker (spec section 5): kind 0 RETENTION_ACTIVE (record_id,
+// retention_until), kind 1 HOLD_ACTIVE (hold_id, scope, record_id = held record or 0).
+struct RequestBlocker {
+  std::uint8_t kind = 0;
+  std::uint64_t record_id = 0;
+  Day retention_until = 0;
+  std::int64_t hold_id = 0;
+  std::uint8_t scope = 0;
+  friend bool operator==(const RequestBlocker& a, const RequestBlocker& b) {
+    return a.kind == b.kind && a.record_id == b.record_id && a.retention_until == b.retention_until &&
+           a.hold_id == b.hold_id && a.scope == b.scope;
+  }
+};
+
+// Q entry: one erasure request (spec sections 2 and 6, ADR-11 item 1). Timestamps are
+// transaction times T of the commit that first entered the state, kNoTxTime if not
+// reached; updated_at is the T of the latest Q write. deadline is REAL time (D13), not a
+// transaction time. recheck_day kOpenValidEnd = none.
+struct RequestValue {
+  std::array<std::uint8_t, 16> token{};
+  RequestState state = RequestState::kRequested;
+  bool stop_after_block = false;  // flags bit0 (ADR-1)
+  bool needs_attention = false;   // flags bit1 (spec section 6 step 7)
+  TxTime requested_at = kNoTxTime;
+  TxTime postponed_at = kNoTxTime;
+  TxTime authorized_at = kNoTxTime;
+  TxTime blocked_at = kNoTxTime;
+  TxTime key_removed_at = kNoTxTime;
+  TxTime tombstoned_at = kNoTxTime;
+  TxTime completed_at = kNoTxTime;
+  TxTime cancelled_at = kNoTxTime;
+  TxTime updated_at = kNoTxTime;
+  std::int64_t deadline = 0;  // real-time microseconds; 0 until authorized
+  std::uint32_t attempt = 0;
+  Day recheck_day = kOpenValidEnd;
+  std::uint8_t last_error = 0;  // 0 none, 1 IO_ERROR
+  std::vector<RequestBlocker> blockers;
+  // Stored reason_code: bit0 if any RETENTION_ACTIVE blocker, bit1 if any HOLD_ACTIVE.
+  std::uint8_t reason_code() const;
+  friend bool operator==(const RequestValue& a, const RequestValue& b);
+};
+std::string Encode(const RequestValue& q);
+// Size 108 + 22N, state 1..8, known flag bits, reason_code consistent with the blockers.
+Result<RequestValue> DecodeRequestValue(std::string_view bytes);
 
 }  // namespace forgetlsm::values

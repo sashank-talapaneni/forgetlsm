@@ -10,6 +10,7 @@ const char* CodeName(Code code) {
     case Code::kSubjectErasing: return "SUBJECT_ERASING";
     case Code::kInvalidInterval: return "INVALID_INTERVAL";
     case Code::kTooManyVersions: return "TOO_MANY_VERSIONS";
+    case Code::kNotCancellable: return "NOT_CANCELLABLE";
     case Code::kError: return "ERROR";
   }
   return "ERROR";
