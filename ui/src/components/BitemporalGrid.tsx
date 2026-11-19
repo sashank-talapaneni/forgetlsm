@@ -48,6 +48,34 @@ export function spaced(pos: number[], gap: number, limit: number): boolean[] {
   });
 }
 
+/** Approximate width of a label at the version-label size (viewBox units). */
+const LABEL_CHAR = 8.6;
+
+/**
+ * Where to draw a version label so the as-of crosshair does not run through it (ADR-27
+ * item 6): keep it at its usual place when the lines miss it; otherwise move it right of
+ * the vertical line, or left of it, or to the top of the band; if nothing fits, keep it
+ * and give it a halo so it stays readable.
+ */
+export function placeLabel(
+  box: { x1: number; x2: number; top: number; bottom: number; right: number },
+  width: number,
+  cross: { x: number; y: number } | null,
+): { x: number; y: number; halo: boolean } {
+  const pad = 8;
+  let x = box.x1 + 24;
+  let y = box.bottom - 11; // baseline just above the band's lower edge
+  if (!cross) return { x, y, halo: false };
+  const hitsV = (lx: number) => cross.x > lx - pad && cross.x < lx + width + pad;
+  const hitsH = (ly: number) => cross.y > ly - 16 && cross.y < ly + 6;
+  if (hitsH(y) && box.bottom - box.top > 48) y = box.top + 22;
+  if (hitsV(x)) {
+    if (cross.x + 14 + width <= box.right) x = cross.x + 14;
+    else if (cross.x - 14 - width >= box.x1 + 6) x = cross.x - 14 - width;
+  }
+  return { x, y, halo: hitsV(x) || hitsH(y) };
+}
+
 function edgeClass(r: VersionRect, hi: boolean): string {
   return ['ver', r.superseded ? 'superseded' : 'current', hi ? 'hit' : ''].filter(Boolean).join(' ');
 }
@@ -123,16 +151,6 @@ export function BitemporalGrid({ versions, highlight, asOf, label, compact, fres
             ) : (
               <line className="edge-out" x1={r.x1} x2={r.x2} y1={r.yEnd} y2={r.yEnd} />
             )}
-            {h > 26 &&
-              (() => {
-                const full = `#${r.ordinal} · ${payloadLabel(r.version.payload)}`;
-                const fit = fitLabel(full, w - (r.openValid ? 66 : 34));
-                return fit ? (
-                  <text className="vlabel" x={r.x1 + 24} y={r.yStart - 11}>
-                    {fit}
-                  </text>
-                ) : null;
-              })()}
           </g>
         );
       })}
@@ -144,6 +162,30 @@ export function BitemporalGrid({ versions, highlight, asOf, label, compact, fres
           <circle cx={L.x(vDay)} cy={L.y(asOf.kUs)} r="8" />
         </g>
       )}
+
+      {/* labels above the crosshair, moved aside where it would cross them */}
+      <g className="labels">
+        {L.rects.map((r) => {
+          const w = r.x2 - r.x1;
+          const h = r.yStart - r.yEnd;
+          if (h <= 26) return null;
+          const right = r.x2 - (r.openValid ? 42 : 10);
+          const fit = fitLabel(`#${r.ordinal} · ${payloadLabel(r.version.payload)}`, w - (r.openValid ? 66 : 34));
+          if (!fit) return null;
+          const cross = asOf && vDay !== null ? { x: L.x(vDay), y: L.y(asOf.kUs) } : null;
+          const p = placeLabel({ x1: r.x1, x2: r.x2, top: r.yEnd, bottom: r.yStart, right }, fit.length * LABEL_CHAR, cross);
+          return (
+            <text
+              key={r.version.version_id}
+              className={'vlabel' + (r.superseded ? ' old' : '') + (p.halo ? ' halo' : '')}
+              x={p.x}
+              y={p.y}
+            >
+              {fit}
+            </text>
+          );
+        })}
+      </g>
 
       <g className="ticks" textAnchor="middle">
         {spaced(L.validTicks.map(L.x), 96, BOX.right - 60).map((keep, i) =>

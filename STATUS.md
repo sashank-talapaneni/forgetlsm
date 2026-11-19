@@ -1,10 +1,23 @@
 # STATUS
-Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge) and P8b (console foundation + Timeline, Prompt 17; design pass, Prompt 17b) done. Next: Prompt 18.
+Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge), P8b (Prompt 17, 17b) and P8c (Prompt 18: Records, Erasure, Audit chain, Demo screens) done. Next: Prompt 19.
 Standing working rules are in CLAUDE.md "Working rules".
 
 ## CORE FREEZE (2026-11-20, commit 9197817)
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
+
+## Prompt 18 (P8c, 2026-11-20): Records, Erasure, Audit chain, Demo presenter (ADR-27)
+- Screens: ui/src/screens/Records.tsx, Erasure.tsx, Audit.tsx, Demo.tsx; components Form, Stepper, ChainStrip; lib/validation.ts, lib/erasure.ts, lib/useSubject.ts.
+- Bridge endpoints (bridge/tests/test_api_p18.py, docs/protocol.md): POST /api/records, POST /api/records/{id}/correct, PUT /api/records/{id}/retention, POST /api/holds, DELETE /api/holds/{id}, POST /api/erasure/{id}/resume, GET /api/token/{token}, GET /api/audit, POST /api/verify/tamper (copy only; real log sha256 unchanged, tested).
+- Fixes: terminal is a slim one-line bar by default (` toggles, resizable, remembered); COMPLETED in teal with a check; single-record grid height capped; version labels kept clear of the as-of crosshair.
+- Not possible without an engine change: GET /api/subjects (no session command lists subjects); the Overview keeps "not reported".
+- Tests: Vitest 78, bridge pytest 40. Screenshots: docs/screens/ (42 PNGs), focus audit 0 without a ring.
+- Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/demo and press → ten times; then #/erasure and #/audit (Verify, Tamper demo).
+
+## Next 3 steps (Prompt 19)
+1. Prompt 19 (docs/PROMPT_PLAN.md): Results screen, polish, projector size, reduced motion
+2. Optional: a Playwright end-to-end test of the ten demo steps in CI (the screenshot script already drives them).
+3. Look again at the weak points listed in the Prompt 18 report (Records preview grid labels are small; toasts can cover the top-right buttons).
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
 - Design system ui/src/design/ (tokens, base components, theme); dark strata default, light toggle; lucide-react icons; fonts bundled (no external URLs in ui/dist).
@@ -20,7 +33,7 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Screenshots: docs/screens/ (13 PNGs at 1280 wide) via `make ui-screens`. How to run: docs/ui.md.
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; `curl -s -XPOST localhost:8765/api/demo/1; curl -s -XPOST localhost:8765/api/demo/2`; open http://localhost:5173
 
-## Next 3 steps (Prompt 18, P8c)
+## Steps planned for Prompt 18 (done)
 1. Records screen: validated forms (insert, correct, hold place/release, retention) with thin bridge endpoints + API tests + docs/protocol.md.
 2. Erasure panel (seven steps, blockers, key, file-check hits) and the audit hash-chain strip.
 3. Presenter mode (POST /api/demo/:n, Next/Restart/Exit, ArrowRight/Escape) and one Playwright run of the ten steps.

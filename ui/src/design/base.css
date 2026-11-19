@@ -60,6 +60,19 @@ code, pre, .mono { font-family: var(--font-mono); }
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out),
     background var(--dur-fast) var(--ease-out);
 }
+.field select, .field textarea {
+  height: 36px; width: 156px; padding: 0 var(--space-3);
+  font: var(--text-md) var(--font-sans); color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.field textarea { height: auto; min-height: 60px; padding: var(--space-2) var(--space-3); font-family: var(--font-mono); font-size: var(--text-sm); resize: vertical; }
+.field select:hover, .field textarea:hover { border-color: var(--text-3); }
+.field select:focus-visible, .field textarea:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent); }
+.field.invalid select, .field.invalid textarea { border-color: var(--red); background: var(--red-fill); }
+.field.wide { grid-column: 1 / -1; }
+.field.wide input, .field.wide select, .field.wide textarea { width: 100%; }
+.field.wide .error { max-width: none; }
 .field input::placeholder { color: var(--text-3); }
 .field input:hover { border-color: var(--text-3); }
 .field input:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 30%, transparent); }
@@ -96,6 +109,8 @@ code, pre, .mono { font-family: var(--font-mono); }
 .banner.amber { background: var(--amber-fill); border-color: color-mix(in srgb, var(--amber) 50%, transparent); color: var(--amber-text); }
 .banner.red { background: var(--red-fill); border-color: color-mix(in srgb, var(--red) 50%, transparent); color: var(--red-text); }
 .banner.gray { background: var(--gray-fill); border-color: var(--line-strong); color: var(--text-2); }
+.banner.teal { background: var(--teal-fill); border-color: color-mix(in srgb, var(--teal) 50%, transparent); color: var(--text); }
+.banner.teal > svg { color: var(--teal); }
 .banner b { color: inherit; }
 
 /* ---------- skeleton ---------- */

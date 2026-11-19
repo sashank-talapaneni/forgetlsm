@@ -21,11 +21,14 @@ export function summarizeRequests(requests: ErasureRequest[]): RequestSummary {
   return s;
 }
 
-/** Colour role of an erasure state: amber postponed, teal done, red while erasing. */
+/**
+ * Colour role of an erasure state (ADR-27 item 7b): amber postponed, teal for a completed
+ * erasure (a success), red only while access is blocked, neutral before that and when cancelled.
+ */
 export function stateTone(state: string): 'amber' | 'teal' | 'red' | '' {
   if (state === 'POSTPONED') return 'amber';
   if (state === 'COMPLETED') return 'teal';
-  if (state === 'CANCELLED') return '';
+  if (state === 'CANCELLED' || state === 'REQUESTED' || state === 'AUTHORIZED') return '';
   return 'red';
 }
 

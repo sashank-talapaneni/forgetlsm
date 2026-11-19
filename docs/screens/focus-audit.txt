@@ -14,7 +14,7 @@ ok   a Demo steps
 ok   button About the audit count
 ok   button Why the subject count is missing
 ok   button Engine terminal0
-ok   div Engine commands and output
+ok   button Last command; expand the terminal
 ok   a Skip to content
 ## timeline
 ok   a Overview
@@ -34,11 +34,9 @@ ok   button cgpa3
 ok   button advisory_note1
 ok   button All records
 ok   button About the transaction axis
-ok   button Engine terminal6
-ok   button Clear the terminal
-ok   div Engine commands and output
-ok   button Copy command: forgetlsm describe S000001
-ok   button Copy command: forgetlsm read --mode history --ext S000001 --
+ok   button Engine terminal0
+ok   button Last command; expand the terminal
+ok   a Skip to content
 ## records
 ok   a Overview
 ok   a Timeline
@@ -48,8 +46,25 @@ ok   a Audit chain
 ok   a Results
 ok   a Demo
 ok   button Switch to the light theme
+ok   input rec-ext
+ok   button Show
+ok   button Correct record 460482969600000000
+ok   button Set retention of record 460482969600000000
+ok   button Correct record 460482969600000256
+ok   button Set retention of record 460482969600000256
+ok   a Open in the timeline
+ok   button Insert
+ok   button Correct
+ok   button Retention
+ok   button Holds
+ok   input ins-ext
+ok   input ins-from
+ok   input ins-ret
+ok   select 01
+ok   textarea ins-payload
+ok   button Insert record
 ok   button Engine terminal0
-ok   div Engine commands and output
+ok   button Last command; expand the terminal
 ok   a Skip to content
 ## erasure
 ok   a Overview
@@ -60,8 +75,11 @@ ok   a Audit chain
 ok   a Results
 ok   a Demo
 ok   button Switch to the light theme
-ok   button Engine terminal0
-ok   div Engine commands and output
+ok   input er-ext
+ok   input 
+ok   button Request erasure
+ok   button Engine terminal6
+ok   button Last command; expand the terminal
 ok   a Skip to content
 ## audit
 ok   a Overview
@@ -73,7 +91,7 @@ ok   a Results
 ok   a Demo
 ok   button Switch to the light theme
 ok   button Engine terminal0
-ok   div Engine commands and output
+ok   button Last command; expand the terminal
 ok   a Skip to content
 ## results
 ok   a Overview
@@ -85,7 +103,7 @@ ok   a Results
 ok   a Demo
 ok   button Switch to the light theme
 ok   button Engine terminal0
-ok   div Engine commands and output
+ok   button Last command; expand the terminal
 ok   a Skip to content
 ## demo
 ok   a Overview
@@ -96,6 +114,10 @@ ok   a Audit chain
 ok   a Results
 ok   a Demo
 ok   button Switch to the light theme
-ok   button Engine terminal0
-ok   div Engine commands and output
-ok   a Skip to content
+ok   button Back
+ok   button Run step 3
+ok   button Reset
+ok   button Presenter mode: full screen
+ok   button Step 1, done: Two records for one student
+ok   button Step 2, done: A correction keeps history
+ok   button 3Step 3, next to run: What did we know, and when?

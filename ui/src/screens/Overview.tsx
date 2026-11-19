@@ -198,8 +198,8 @@ export function Overview({ engine, connection }: Props) {
               <dd className="faint">
                 not reported{' '}
                 <InfoTip label="Why the subject count is missing" below>
-                  The bridge has no endpoint that lists or counts subjects yet, so the console does not show a number
-                  it cannot get from the engine. Open a subject by ID on the timeline.
+                  The engine has no command that lists or counts subjects, so there is no endpoint for it and the console
+                  shows no number it cannot get from the engine. Adding one is an engine change, and the engine is frozen.
                 </InfoTip>
               </dd>
             </div>

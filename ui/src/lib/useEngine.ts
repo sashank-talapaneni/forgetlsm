@@ -27,6 +27,7 @@ interface WsMessage {
   rc?: number;
   status?: string;
   demo_step?: number;
+  tamper?: boolean;
 }
 
 export function useEngine(): EngineHandle {
@@ -84,6 +85,7 @@ export function useEngine(): EngineHandle {
               rc: msg.rc ?? 0,
               status: msg.status ?? '',
               demoStep: msg.demo_step,
+              tamper: msg.tamper,
             };
             setTerminal((t) => [...t.slice(-(MAX_ENTRIES - 1)), entry]);
           }

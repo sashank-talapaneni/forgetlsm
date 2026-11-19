@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Ban, CalendarClock, Hourglass, LayoutGrid, Lock, Search, SearchX, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Ban, CalendarClock, CheckCircle2, Hourglass, LayoutGrid, Lock, Search, SearchX, ShieldAlert } from 'lucide-react';
 import { AsOfControl, type AsOf, type FieldErrors } from '../components/AsOfControl';
 import { BitemporalGrid } from '../components/BitemporalGrid';
 import { InfoTip } from '../components/InfoTip';
@@ -224,7 +224,9 @@ export function Timeline({ engine, revision, ready = true }: Props) {
         <section className="card empty">
           <SearchX aria-hidden="true" />
           <h3>{ext} has no records yet</h3>
-          <p>Insert a record for this subject (CLI or, from Prompt 18, the Records screen) and it appears here.</p>
+          <p>
+            Insert a record for this subject on the <a href="#/records">Records</a> screen (or with the CLI) and it appears here.
+          </p>
         </section>
       )}
 
@@ -508,9 +510,9 @@ function VersionTable({
 
 function RequestBanner({ request }: { request: ErasureRequest }) {
   const tone = stateTone(request.state);
-  const Icon = request.state === 'POSTPONED' ? Hourglass : ShieldAlert;
+  const Icon = request.state === 'POSTPONED' ? Hourglass : request.state === 'COMPLETED' ? CheckCircle2 : ShieldAlert;
   return (
-    <div className={'banner ' + (tone === 'amber' ? 'amber' : tone === '' ? 'gray' : 'red')} role="status">
+    <div className={'banner ' + (tone === '' ? 'gray' : tone)} role="status">
       <Icon aria-hidden="true" />
       <span>
         <b>
@@ -531,7 +533,7 @@ function RequestBanner({ request }: { request: ErasureRequest }) {
         )}
         {request.state === 'ACCESS_BLOCKED' && request.paused && 'Paused after the block (stop-after). '}
         {!['POSTPONED', 'CANCELLED', 'COMPLETED'].includes(request.state) && 'Reads of this subject return ERASED.'}
-        {request.state === 'COMPLETED' && 'Key removed, data files cleaned and checked.'}
+        {request.state === 'COMPLETED' && 'Erasure completed: key removed, data files cleaned and checked with 0 hits.'}
       </span>
     </div>
   );
@@ -539,11 +541,14 @@ function RequestBanner({ request }: { request: ErasureRequest }) {
 
 function Unreadable({ ext, reply, request }: { ext: string; reply: Reply<Subject>; request?: ErasureRequest }) {
   const erased = reply.status === 'ERASED' || (reply.status === 'NOT_FOUND' && request !== undefined);
+  // A finished erasure is a success (teal, check); red is for blocked access only (ADR-27 item 7b).
+  const done = reply.status === 'NOT_FOUND' && request?.state === 'COMPLETED';
+  const tone = done ? 'teal' : erased ? 'red' : 'gray';
   return (
-    <section className={'card unreadable ' + (erased ? 'red' : 'gray')} aria-live="polite">
+    <section className={'card unreadable ' + tone} aria-live="polite">
       <div className="erased-plot" aria-hidden="true">
-        {erased ? <ShieldAlert /> : <SearchX />}
-        <span>{erased ? 'ERASED' : 'NOT FOUND'}</span>
+        {done ? <CheckCircle2 /> : erased ? <ShieldAlert /> : <SearchX />}
+        <span>{done ? 'ERASED' : erased ? (reply.status === 'ERASED' ? 'BLOCKED' : 'ERASED') : 'NOT FOUND'}</span>
       </div>
       <div className="unreadable-text">
         <h2>

@@ -16,6 +16,10 @@ import { useTheme } from './design/theme';
 import { Overview } from './screens/Overview';
 import { Timeline } from './screens/Timeline';
 import { Placeholder } from './screens/Placeholder';
+import { Records } from './screens/Records';
+import { Erasure } from './screens/Erasure';
+import { Audit } from './screens/Audit';
+import { Demo } from './screens/Demo';
 import { Terminal } from './components/Terminal';
 import { ToastProvider, useToast } from './components/Toasts';
 
@@ -48,6 +52,7 @@ function Shell() {
   const engine = useEngine();
   const toast = useToast();
   const main = useRef<HTMLElement>(null);
+  const [presenting, setPresenting] = useState(false);
   const lastConnection = useRef(engine.connection);
 
   useEffect(() => {
@@ -72,9 +77,13 @@ function Shell() {
 
   const s = engine.state;
   const current = ROUTES.find((r) => r.id === route)!;
+  const ready = engine.connection !== 'connecting';
+  useEffect(() => {
+    if (route !== 'demo') setPresenting(false);
+  }, [route]);
 
   return (
-    <div className="shell">
+    <div className={'shell' + (presenting ? ' presenting' : '')}>
       <a className="skip" href="#main">
         Skip to content
       </a>
@@ -127,42 +136,10 @@ function Shell() {
       <main className="content" id="main" ref={main} tabIndex={-1} aria-label={current.label}>
         <div className="screen-enter" key={route}>
           {route === 'overview' && <Overview engine={s} connection={engine.connection} />}
-          {route === 'timeline' && <Timeline engine={s} revision={engine.revision} ready={engine.connection !== 'connecting'} />}
-          {route === 'records' && (
-            <Placeholder
-              title="Records"
-              icon={Database}
-              when="Prompt 18"
-              what="Create and change records with validated forms"
-              will={[
-                'Insert a record, correct it from a valid day onward',
-                'Place and release SUBJECT or RECORD holds, set retention',
-                'Errors next to each field; the CLI command and its output after every action',
-              ]}
-            />
-          )}
-          {route === 'erasure' && (
-            <Placeholder
-              title="Erasure"
-              icon={Eraser}
-              when="Prompt 18"
-              what="Follow an erasure through its seven steps"
-              will={[
-                'Request an erasure, see postponement reasons and the recheck day',
-                'Timestamps per step, the subject key disappearing, file-check hits',
-                'Cancel a postponed request',
-              ]}
-            />
-          )}
-          {route === 'audit' && (
-            <Placeholder
-              title="Audit chain"
-              icon={Link2}
-              when="Prompt 18"
-              what="Verify the hash-chained audit log link by link"
-              will={['Each event with its hash and the previous hash', 'Verify lights the chain; a tampered link breaks red']}
-            />
-          )}
+          {route === 'timeline' && <Timeline engine={s} revision={engine.revision} ready={ready} />}
+          {route === 'records' && <Records engine={s} revision={engine.revision} ready={ready} />}
+          {route === 'erasure' && <Erasure engine={s} revision={engine.revision} ready={ready} />}
+          {route === 'audit' && <Audit engine={s} revision={engine.revision} ready={ready} />}
           {route === 'results' && (
             <Placeholder
               title="Results"
@@ -173,13 +150,7 @@ function Shell() {
             />
           )}
           {route === 'demo' && (
-            <Placeholder
-              title="Demo"
-              icon={Presentation}
-              when="Prompt 18"
-              what="Presenter mode: the ten demo steps, one click each"
-              will={['The real CLI command and output for every step', 'Next, Restart, Exit; ArrowRight and Escape']}
-            />
+            <Demo engine={s} revision={engine.revision} ready={ready} presenting={presenting} onPresent={setPresenting} />
           )}
         </div>
       </main>

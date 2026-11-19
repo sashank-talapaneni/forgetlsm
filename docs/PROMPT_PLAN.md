@@ -18,7 +18,7 @@
 |16|P8a|FastAPI bridge + API tests (DONE: ADR-24, 17 API tests)|API tests|
 |17|P8b|React/Vite foundation (light projector theme, ADR-25), app shell, Timeline screen (DONE: 25 Vitest tests, build, screenshots in docs/screens/)|Vitest + live check|
 |17b|P8b|Design pass (DONE: ADR-26): design system, dark strata default + light toggle, terminal drawer, Overview, tabs/compact wall, parallel as-of reads, motion, focus audit, 3 screenshot review rounds|Vitest 51 + build + make test|
-|18|P8c|Erasure panel, hash-chain strip, presenter mode; Records screen: validated forms for insert, correct, hold (place/release) and retention, with client-side validation plus the bridge's 400 messages shown next to each field, and the CLI command with its exact output after each action; thin bridge endpoints wrapping the matching forgetlsm session commands, each with a test and documented in docs/protocol.md (added at Prompt 17)|Playwright run of 10 steps; API tests per new endpoint|
+|18|P8c|Erasure panel, hash-chain strip, presenter mode; Records screen: validated forms for insert, correct, hold (place/release) and retention, with client-side validation plus the bridge's 400 messages shown next to each field, and the CLI command with its exact output after each action; thin bridge endpoints wrapping the matching forgetlsm session commands, each with a test and documented in docs/protocol.md (added at Prompt 17)|Playwright run of 10 steps; API tests per new endpoint — done 2026-11-20 (ADR-27)|
 |19|P8d|Results screen, polish, projector size, reduced motion|Playwright|
 |20|P9a|run_all.sh, E1-E3|cells with 3 runs|
 |21|P9b|E4-E6, make_figures F1-F8, SQL tables|Gate 4|

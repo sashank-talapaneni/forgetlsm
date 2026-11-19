@@ -105,3 +105,27 @@ describe('long labels and crowded ticks', () => {
     expect(container.querySelector('g.ver title')!.textContent).toContain('valid [2027-01-01, 2027-01-20)');
   });
 });
+
+import { placeLabel } from './BitemporalGrid';
+
+describe('version labels and the as-of crosshair (Prompt 18)', () => {
+  const band = { x1: 100, x2: 900, top: 20, bottom: 120, right: 860 };
+  it('stays at its usual place when the crosshair misses it', () => {
+    expect(placeLabel(band, 80, null)).toEqual({ x: 124, y: 109, halo: false });
+    expect(placeLabel(band, 80, { x: 600, y: 60 })).toEqual({ x: 124, y: 109, halo: false });
+  });
+  it('moves right of the vertical line when it would cross the label', () => {
+    const p = placeLabel(band, 80, { x: 150, y: 60 });
+    expect(p.x).toBe(164);
+    expect(p.halo).toBe(false);
+  });
+  it('moves left when there is no room on the right', () => {
+    const p = placeLabel({ ...band, x1: 700 }, 80, { x: 800, y: 60 });
+    expect(p.x).toBe(800 - 14 - 80);
+  });
+  it('moves to the top of the band when the horizontal line runs through it, and uses a halo as a last resort', () => {
+    expect(placeLabel(band, 80, { x: 600, y: 105 }).y).toBe(42);
+    const tight = placeLabel({ x1: 100, x2: 200, top: 20, bottom: 50, right: 190 }, 80, { x: 140, y: 40 });
+    expect(tight.halo).toBe(true);
+  });
+});

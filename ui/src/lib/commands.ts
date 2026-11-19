@@ -31,4 +31,6 @@ export interface TerminalEntry {
   rc: number;
   status: string;
   demoStep?: number;
+  /** verify-log run on a temporary copy of the audit log (tamper demo) */
+  tamper?: boolean;
 }
