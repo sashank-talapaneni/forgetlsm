@@ -1,6 +1,20 @@
 # STATUS
-Phase: P4b DONE, GATE 2 PASSED (Prompt 9). make test 231/231. Running Prompts 9-12 as one job: next = Prompt 10 (P5a: cleanup scheduler, CLEANUP_PENDING -> COMPLETED; T19/T20 by content, ADR-13 item 7).
+Phase: P5a DONE (Prompt 10: cleanup scheduler + file check, COMPLETED in C/D). make test 238/238, make tsan 81 clean. Next = Prompt 11 (P5b: audit log, hash chain, checkpoint, verify_log, events in steps 1-7; T14 by content).
 Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 10 ended (2026-11-19)
+- src/engine/cleanup.cpp: EDF queue, B threads, flush all CFs + CompactRange kForce per range, coalescing (window 5 s, 128 MiB), purge after compaction, step 7 COMPLETED / attempt + NEEDS_ATTENTION / retry 1 s; recovery requeues CLEANUP_PENDING (external ID unknown). CleanupStats, SetCleanupPaused, last_file_check. WaitForErasureIdle also waits for cleanup.
+- src/engine/filecheck.{h,cpp}: preconditions, SST raw scan (+ conservative range-deletion rule), WAL byte scan. ADR-14.
+- tests/cleanup_test.cpp (7): T19 (C, D x B=1, 2), T20 x2, deadline miss, failed check -> NEEDS_ATTENTION -> completes, recovery, background runs no job. T8 now 13 points x 2 = 26 SIGKILL runs to COMPLETED. P3b/P4b tests rest at COMPLETED for C/D, CLEANUP_PENDING for A/B (poller = Prompt 12).
+- Fixed a load-dependent flake in ErasureCheck.ConcurrentReadsAndWritesNeverSeeAHalfState (loops now run until 5 ops after the block; same assertions).
+- Deliberate failures (restored): FIFO queue -> T19, T20 failed; no size limit -> T20 failed; check always passes -> Cleanup.FailedCheck + T19 failed.
+- TSan: two more RocksDB-internal suppressions (Arena::~Arena, Version::Unref; uninstrumented refcounting, explained in tests/tsan.supp).
+- Open question: SNAPSHOT_OPEN under continuous reads may starve completion (ADR-14 item 5).
+
+## Next 3 steps (Prompt 11, P5b)
+1. Tests first: verify-log on untouched log and the five tamper cases (T14), checkpoint mismatch, events per step.
+2. src/engine/audit.{h,cpp}: JSON lines + SHA-256 chain, checkpoint file, verify_log; wire events into steps 1-7 (+ DEADLINE_MISSED, CLEANUP_CHECK_FAILED, recovered=true).
+3. Restart floor for new commit types; make test; STATUS; push.
 
 ## How Prompt 9 ended (2026-11-19) — Gate 2
 - Steps 4-5 (src/engine/erasure.cpp): key removal (or skip in A/C) -> KEY_REMOVED; tombstone batch (DeleteRange versions/V/R/H, delete E and S, M marker, Q CLEANUP_PENDING, X). status_by_token; TokenOf; recovery of steps 1-5. ADR-13.

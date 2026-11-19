@@ -16,3 +16,13 @@ race:rocksdb::BinarySearchIndexReader::~BinarySearchIndexReader
 # so MemTable::Add is not on the stack) and the READ was RocksDB's own skiplist comparator
 # on that block in another writer. RocksDB-owned memory only.
 race:rocksdb::Arena::AllocateNewBlock
+# A memtable's Arena is freed by a RocksDB background thread after a flush while a reader
+# copied a value out of it earlier. RocksDB pins memtables with atomic SuperVersion
+# reference counts inside the uninstrumented static library, so TSan cannot see the
+# happens-before edge (same class as the AllocateNewBlock entry). Visible since the
+# cleanup scheduler flushes on demand (Prompt 10).
+race:rocksdb::Arena::~Arena
+# Same class: rocksdb::Version::Unref frees file metadata (boundary keys) of an old Version
+# after compaction while a Get that held a reference compared against it; the reference
+# counting is RocksDB-internal and uninstrumented. Visible since on-demand compaction.
+race:rocksdb::Version::Unref
