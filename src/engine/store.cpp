@@ -170,6 +170,16 @@ Result<TxTime> Store::ScanMaxTxTime() const {
     return Status::Ok();
   });
   if (!st.ok()) return st;
+  // audit_meta M markers: erased_at (ADR-13).
+  {
+    std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(snap.ro(), db_->audit_meta()));
+    for (it->SeekToFirst(); it->Valid(); it->Next()) {
+      auto m = values::DecodeErasedMarkerValue(std::string_view(it->value().data(), it->value().size()));
+      if (!m.ok()) return Status::Error("floor scan: bad M entry");
+      max = std::max(max, m.value().erased_at);
+    }
+    if (!it->status().ok()) return FromRocks(it->status(), "floor scan M entries");
+  }
   return max;
 }
 

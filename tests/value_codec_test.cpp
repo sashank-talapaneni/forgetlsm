@@ -272,5 +272,20 @@ TEST(ValueCodec, RequestValueRejectsBadBytes) {
   EXPECT_STREQ(RequestStateName(RequestState::kCancelled), "CANCELLED");
 }
 
+TEST(ValueCodec, ErasedMarkerHasExactlyTheFourD11Fields) {
+  ErasedMarkerValue m;
+  m.token.fill(0x5A);
+  m.request_id = 1804636800000003;
+  m.erased_at = 1804636800000007;
+  m.versions_erased = 42;
+  const std::string b = Encode(m);
+  ASSERT_EQ(b.size(), 40u) << "token 16 + request_id 8 + erased_at 8 + versions_erased 8";
+  EXPECT_EQ(static_cast<std::uint8_t>(b[0]), 0x5A);
+  EXPECT_EQ(static_cast<std::uint8_t>(b[32]), 42);
+  EXPECT_EQ(DecodeErasedMarkerValue(b).value(), m);
+  EXPECT_FALSE(DecodeErasedMarkerValue(b.substr(0, 39)).ok());
+  EXPECT_FALSE(DecodeErasedMarkerValue(b + "x").ok());
+}
+
 }  // namespace
 }  // namespace forgetlsm::values

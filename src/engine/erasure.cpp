@@ -1,8 +1,8 @@
 // Erasure request persistence, steps 1-3, postponement and recheck, stop_after/resume
 // and recovery (spec sections 5, 6 and 9; ADR-1; ADR-11). Members of Store (store.h).
 //
-// Threads: request_erasure (step 1) runs in the caller. One erasure worker runs steps 2-3
-// for queued requests in request order (later steps 4-5). One recheck-timer thread queues
+// Threads: request_erasure (step 1) runs in the caller. One erasure worker runs steps 2-5
+// for queued requests in request order. One recheck-timer thread queues
 // POSTPONED requests whose recheck_day has come; it is woken by operations, never by
 // sleeping on the simulated clock (ADR-11 item 4).
 //
@@ -14,6 +14,8 @@
 //   erasure.step1.before_write / after_write   request_erasure, caller thread
 //   erasure.step2.before_write / after_write   POSTPONED or AUTHORIZED write
 //   erasure.step3.before_write / after_write   X entry + ACCESS_BLOCKED write
+//   erasure.step4.before_write / after_remove / after_write   key removal, KEY_REMOVED write
+//   erasure.step5.before_write / after_write   tombstone batch + M marker, CLEANUP_PENDING
 #include <rocksdb/write_batch.h>
 
 #include <algorithm>
@@ -94,7 +96,8 @@ Result<RequestValue> Store::ReadRequest(std::int64_t request_id) const {
 }
 
 Result<TxTime> Store::CommitRequest(std::int64_t request_id, RequestValue& q, bool write_x,
-                                    const std::function<void(TxTime)>& stamp) {
+                                    const std::function<void(TxTime)>& stamp,
+                                    const std::function<Status(TxTime, rocksdb::WriteBatch&)>& extra) {
   std::optional<std::string> xkey;
   if (write_x) {
     auto k = keys::Encode(keys::BlockedKey{q.token});
@@ -112,6 +115,10 @@ Result<TxTime> Store::CommitRequest(std::int64_t request_id, RequestValue& q, bo
   batch.Put(db_->policy_state(), qkey.value(), values::Encode(q));
   if (xkey) {
     batch.Put(db_->policy_state(), *xkey, values::Encode(values::BlockedValue{id, q.state}));
+  }
+  if (extra) {
+    Status st = extra(t, batch);
+    if (!st.ok()) return st;
   }
   rocksdb::Status s = db_->raw()->Write(db_->durable_write(), &batch);  // erasure state: sync
   if (!s.ok()) return FromRocks(s, "erasure state write");
@@ -220,36 +227,74 @@ Result<std::vector<ErasureStatus>> Store::ListErasureRequests() const {
 // ------------------------------------------------------------- steps 2, 3 ----
 
 Status Store::RunRequest(std::int64_t request_id) {
+  for (int guard = 0; guard < 16; ++guard) {
+    bool progressed = false;
+    Status st = RunOneStep(request_id, &progressed);
+    if (!st.ok()) {
+      RecordStepError(request_id);
+      return st;
+    }
+    if (!progressed) return Status::Ok();
+  }
+  return Status::Ok();
+}
+
+Status Store::RunOneStep(std::int64_t request_id, bool* progressed) {
+  *progressed = false;
   auto first = ReadRequest(request_id);
   if (!first.ok()) return first.status();
-  // Steps 2 and 3 run in one exclusive-lock hold (spec section 5, atomic authorization).
-  LockManager::SubjectGuard lock(locks_, first.value().token, LockManager::Mode::kExclusive);
-  auto q = ReadRequest(request_id);  // again, under the lock (cancel/resume may have run)
-  if (!q.ok()) return q.status();
+  const RequestState before = first.value().state;
+  const keys::Token token = first.value().token;
   Status st;
-  switch (q.value().state) {
+  switch (before) {
     case RequestState::kRequested:
     case RequestState::kPostponed:
-      st = Step2Locked(request_id, q.value());
+    case RequestState::kAuthorized: {
+      // Steps 2 and 3 in one exclusive-lock hold (spec section 5, atomic authorization).
+      LockManager::SubjectGuard lock(locks_, token, LockManager::Mode::kExclusive);
+      auto q = ReadRequest(request_id);  // again, under the lock (cancel may have run)
+      if (!q.ok()) return q.status();
+      if (q.value().state == RequestState::kAuthorized) {
+        st = Step3Locked(request_id, q.value());
+      } else if (q.value().state == RequestState::kRequested || q.value().state == RequestState::kPostponed) {
+        st = Step2Locked(request_id, q.value());
+      }
       break;
-    case RequestState::kAuthorized:
-      st = Step3Locked(request_id, q.value());
+    }
+    case RequestState::kAccessBlocked: {
+      if (first.value().stop_after_block) return Status::Ok();  // paused (ADR-1)
+      LockManager::SubjectGuard lock(locks_, token, LockManager::Mode::kExclusive);
+      auto q = ReadRequest(request_id);
+      if (!q.ok()) return q.status();
+      if (q.value().state != RequestState::kAccessBlocked || q.value().stop_after_block) return Status::Ok();
+      st = Step4Locked(request_id, q.value());
+      break;
+    }
+    case RequestState::kKeyRemoved:
+      st = Step5(request_id, token);
       break;
     default:
-      // ACCESS_BLOCKED: paused by stop_after=block (ADR-1), or waiting for step 4, which
-      // Prompt 8 adds. Later states: Prompts 8-12. CANCELLED/COMPLETED: nothing to do.
+      // CLEANUP_PENDING: the cleanup scheduler or poller (Prompts 10-12). CANCELLED and
+      // COMPLETED: nothing to do.
       return Status::Ok();
   }
-  if (!st.ok()) {
-    // Spec section 6: record last_error (best effort) and retry the same step later.
-    auto again = ReadRequest(request_id);
-    if (again.ok() && again.value().last_error == 0) {
-      RequestValue v = again.value();
-      v.last_error = 1;
-      (void)CommitRequest(request_id, v, false, nullptr);
-    }
-  }
-  return st;
+  if (!st.ok()) return st;
+  auto after = ReadRequest(request_id);
+  if (!after.ok()) return after.status();
+  *progressed = after.value().state != before;
+  return Status::Ok();
+}
+
+void Store::RecordStepError(std::int64_t request_id) {
+  // Spec section 6: record last_error (best effort) and retry the same step later.
+  auto first = ReadRequest(request_id);
+  if (!first.ok() || first.value().last_error != 0) return;
+  LockManager::SubjectGuard lock(locks_, first.value().token, LockManager::Mode::kExclusive);
+  auto again = ReadRequest(request_id);
+  if (!again.ok() || again.value().last_error != 0) return;
+  RequestValue v = again.value();
+  v.last_error = 1;
+  (void)CommitRequest(request_id, v, false, nullptr);
 }
 
 Status Store::Step2Locked(std::int64_t request_id, RequestValue q) {
@@ -315,6 +360,129 @@ Status Store::Step3Locked(std::int64_t request_id, RequestValue q) {
   return Status::Ok();
 }
 
+Status Store::Step4Locked(std::int64_t request_id, RequestValue q) {
+  FL_FAILPOINT("erasure.step4.before_write", request_id);
+  // D9 removal (zeros, fsync, unlink, fsync dir); a missing file counts as success. In
+  // configurations A and C there is no key: the state is recorded as skipped (the audit
+  // event says KEY_REMOVAL_SKIPPED; the Q state is KEY_REMOVED either way, ADR-13).
+  if (keys_) {
+    Status st = keys_->Remove(q.token);
+    if (!st.ok()) return st;
+  }
+  FL_FAILPOINT("erasure.step4.after_remove", request_id);
+  q.state = RequestState::kKeyRemoved;
+  q.last_error = 0;
+  auto t = CommitRequest(request_id, q, true, [&](TxTime at) { q.key_removed_at = at; });
+  if (!t.ok()) return t.status();
+  FL_FAILPOINT("erasure.step4.after_write", request_id);
+  return Status::Ok();
+}
+
+Status Store::Step5(std::int64_t request_id, const keys::Token& token) {
+  // external_id is read from S first (spec section 6 step 5); then the locks in order
+  // external-ID stripe -> subject stripe, so no insert of that external ID interleaves.
+  auto skey = keys::Encode(keys::SubjectKey{token});
+  if (!skey.ok()) return skey.status();
+  std::string raw;
+  rocksdb::Status rs = db_->raw()->Get(rocksdb::ReadOptions(), db_->subject_index(), skey.value(), &raw);
+  if (!rs.ok()) return FromRocks(rs, "step 5: read S entry");
+  auto sv = values::DecodeSubjectValue(raw);
+  if (!sv.ok()) return sv.status();
+  const std::string external_id = sv.value().external_id;
+  LockManager::ExternalGuard ext_lock(locks_, external_id);
+  LockManager::SubjectGuard lock(locks_, token, LockManager::Mode::kExclusive);
+  auto q = ReadRequest(request_id);
+  if (!q.ok()) return q.status();
+  if (q.value().state != RequestState::kKeyRemoved) return Status::Ok();
+  rs = db_->raw()->Get(rocksdb::ReadOptions(), db_->subject_index(), skey.value(), &raw);
+  if (!rs.ok()) return FromRocks(rs, "step 5: read S entry");
+  sv = values::DecodeSubjectValue(raw);
+  if (!sv.ok()) return sv.status();
+  auto ekey = keys::Encode(keys::ExternalKey{external_id});
+  auto mkey = keys::Encode(keys::ErasedMarkerKey{token});
+  if (!ekey.ok()) return ekey.status();
+  if (!mkey.ok()) return mkey.status();
+  const std::uint64_t versions_erased = sv.value().version_count;
+  FL_FAILPOINT("erasure.step5.before_write", request_id);
+  RequestValue v = q.value();
+  v.state = RequestState::kCleanupPending;
+  v.last_error = 0;
+  // One synchronous WriteBatch: DeleteRange over the subject's versions, V, R and H
+  // ranges; delete E and S; write the M marker (D11); set the Q state (and X state). The
+  // deadline was set at authorization (D13) and is kept.
+  auto t = CommitRequest(request_id, v, true, [&](TxTime at) { v.tombstoned_at = at; },
+                         [&](TxTime at, rocksdb::WriteBatch& batch) -> Status {
+                           const keys::KeyRange ranges[] = {keys::SubjectVersionRange(token), keys::RetentionRange(token),
+                                                            keys::HoldRange(token)};
+                           const keys::KeyRange vr = keys::VersionRange(token);
+                           batch.DeleteRange(db_->versions(), vr.start, vr.end);
+                           batch.DeleteRange(db_->subject_index(), ranges[0].start, ranges[0].end);
+                           batch.DeleteRange(db_->policy_state(), ranges[1].start, ranges[1].end);
+                           batch.DeleteRange(db_->policy_state(), ranges[2].start, ranges[2].end);
+                           batch.Delete(db_->subject_index(), ekey.value());
+                           batch.Delete(db_->subject_index(), skey.value());
+                           values::ErasedMarkerValue m;
+                           m.token = token;
+                           m.request_id = request_id;
+                           m.erased_at = at;
+                           m.versions_erased = versions_erased;
+                           batch.Put(db_->audit_meta(), mkey.value(), values::Encode(m));
+                           return Status::Ok();
+                         });
+  if (!t.ok()) return t.status();
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    er_->external_ids[request_id] = external_id;  // memory only (D22)
+  }
+  FL_FAILPOINT("erasure.step5.after_write", request_id);
+  return Status::Ok();
+}
+
+std::string TokenStatus::ToString() const {
+  if (kind == Kind::kActive) return "ACTIVE";
+  std::string out = "ERASED request=" + std::to_string(request_id) + " state=" + values::RequestStateName(state);
+  if (erased_at) out += " erased_at=" + std::to_string(*erased_at);
+  if (versions_erased) out += " versions_erased=" + std::to_string(*versions_erased);
+  return out;
+}
+
+Result<TokenStatus> Store::status_by_token(const keys::Token& token) const {
+  NoteOperation();
+  const rocksdb::ReadOptions ro;
+  auto xkey = keys::Encode(keys::BlockedKey{token});
+  if (!xkey.ok()) return xkey.status();
+  std::string raw;
+  rocksdb::Status s = db_->raw()->Get(ro, db_->policy_state(), xkey.value(), &raw);
+  if (s.ok()) {
+    auto x = values::DecodeBlockedValue(raw);
+    if (!x.ok()) return x.status();
+    TokenStatus out;
+    out.kind = TokenStatus::Kind::kErased;
+    out.request_id = x.value().request_id;
+    out.state = x.value().state;
+    auto mkey = keys::Encode(keys::ErasedMarkerKey{token});
+    if (!mkey.ok()) return mkey.status();
+    std::string mraw;
+    rocksdb::Status ms = db_->raw()->Get(ro, db_->audit_meta(), mkey.value(), &mraw);
+    if (ms.ok()) {
+      auto m = values::DecodeErasedMarkerValue(mraw);
+      if (!m.ok()) return m.status();
+      out.erased_at = m.value().erased_at;
+      out.versions_erased = m.value().versions_erased;
+    } else if (!ms.IsNotFound()) {
+      return FromRocks(ms, "read M entry");
+    }
+    return out;
+  }
+  if (!s.IsNotFound()) return FromRocks(s, "read X entry");
+  auto skey = keys::Encode(keys::SubjectKey{token});
+  if (!skey.ok()) return skey.status();
+  s = db_->raw()->Get(ro, db_->subject_index(), skey.value(), &raw);
+  if (s.IsNotFound()) return Status::NotFound("unknown token");
+  if (!s.ok()) return FromRocks(s, "read S entry");
+  return TokenStatus{};
+}
+
 // --------------------------------------------------------------- recovery ----
 
 Status Store::RecoverErasures() {
@@ -337,10 +505,13 @@ Status Store::RecoverErasures() {
         case RequestState::kAuthorized:  // -> step 3 before any operation is accepted
           step3.push_back(r.request_id);
           break;
-        case RequestState::kAccessBlocked:  // -> step 4 (Prompt 8) unless paused
+        case RequestState::kAccessBlocked:  // -> step 4 unless paused (ADR-1)
           if (!r.q.stop_after_block) er_->queue.insert(r.request_id);
           break;
-        default:  // KEY_REMOVED, CLEANUP_PENDING: Prompts 8-12
+        case RequestState::kKeyRemoved:  // -> step 5
+          er_->queue.insert(r.request_id);
+          break;
+        default:  // CLEANUP_PENDING: back into the cleanup queue (Prompt 10)
           break;
       }
     }

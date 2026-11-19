@@ -16,6 +16,7 @@
 //             recheck_day i32 | last_error u8          (108 bytes, ADR-11 item 1)
 //             then per blocker: kind u8 | record_id u64 | retention_until i32 |
 //             hold_id i64 | scope u8                   (22 bytes each)
+//   M         token 16 | request_id i64 | erased_at i64 | versions_erased u64  (40 bytes, ADR-13)
 #pragma once
 
 #include <array>
@@ -39,6 +40,7 @@ constexpr std::size_t kHoldValueSize = 1 + 8 + 8 + 8;                           
 constexpr std::size_t kBlockedValueSize = 8 + 1;                                              // 9
 constexpr std::size_t kRequestValueFixedSize = 16 + 1 + 1 + 9 * 8 + 8 + 4 + 1 + 4 + 1;           // 108
 constexpr std::size_t kRequestBlockerSize = 1 + 8 + 4 + 8 + 1;                                // 22
+constexpr std::size_t kErasedMarkerValueSize = 16 + 8 + 8 + 8;                                // 40
 
 // Hold scope (spec section 2 H entry; codes ADR-10).
 enum class HoldScope : std::uint8_t { kSubject = 0, kRecord = 1 };
@@ -135,6 +137,21 @@ struct BlockedValue {
 };
 std::string Encode(const BlockedValue& x);
 Result<BlockedValue> DecodeBlockedValue(std::string_view bytes);  // exactly 9 bytes, state 1..7
+
+// M entry, the erased marker (D11): exactly four fields, no intervals, record ids or
+// external ID. erased_at = T of the step 5 commit.
+struct ErasedMarkerValue {
+  std::array<std::uint8_t, 16> token{};
+  std::int64_t request_id = 0;
+  TxTime erased_at = 0;
+  std::uint64_t versions_erased = 0;
+  friend bool operator==(const ErasedMarkerValue& a, const ErasedMarkerValue& b) {
+    return a.token == b.token && a.request_id == b.request_id && a.erased_at == b.erased_at &&
+           a.versions_erased == b.versions_erased;
+  }
+};
+std::string Encode(const ErasedMarkerValue& m);
+Result<ErasedMarkerValue> DecodeErasedMarkerValue(std::string_view bytes);  // exactly 40 bytes
 
 // One stored postponement blocker (spec section 5): kind 0 RETENTION_ACTIVE (record_id,
 // retention_until), kind 1 HOLD_ACTIVE (hold_id, scope, record_id = held record or 0).

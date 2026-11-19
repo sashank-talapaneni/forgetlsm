@@ -95,6 +95,21 @@ void ExpectReadsErased(const Store& store, const std::string& ext, std::uint64_t
   EXPECT_EQ(store.history(ext, rid).status().code(), Code::kErased);
 }
 
+// Where an authorized request rests after WaitForErasureIdle: since Prompt 9 the worker
+// runs steps 4-5 too, and CLEANUP_PENDING waits for the cleanup scheduler (Prompt 10).
+const RequestState kRest = RequestState::kCleanupPending;
+
+// After the tombstone (step 5) the external ID no longer resolves: every read by external
+// ID is NOT_FOUND (spec section 3), never payload.
+void ExpectGone(const Store& store, const std::string& ext, std::uint64_t rid) {
+  const TxTime k = MidnightOf(kMar10) + 100;
+  EXPECT_EQ(store.read_current(ext, rid).status().code(), Code::kNotFound);
+  EXPECT_EQ(store.read_valid_at(ext, rid, kMar5).status().code(), Code::kNotFound);
+  EXPECT_EQ(store.read_known_at(ext, rid, k).status().code(), Code::kNotFound);
+  EXPECT_EQ(store.read_bitemporal(ext, rid, kMar5, k).status().code(), Code::kNotFound);
+  EXPECT_EQ(store.history(ext, rid).status().code(), Code::kNotFound);
+}
+
 // ---------------------------------------------------------------- step 1 ----
 
 TEST(ErasureRequest, EligibleSubjectGoesThroughStepsOneToThree) {
@@ -110,31 +125,33 @@ TEST(ErasureRequest, EligibleSubjectGoesThroughStepsOneToThree) {
   store->WaitForErasureIdle();
   const ErasureStatus st = StatusOf(*store, id.value());
   std::printf("  %s\n", st.ToString().c_str());
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked);
+  EXPECT_EQ(st.q.state, kRest);
   EXPECT_EQ(st.q.requested_at, id.value()) << "request_id = T of the request commit";
   EXPECT_EQ(st.q.postponed_at, kNoTxTime);
   EXPECT_EQ(st.q.authorized_at, id.value() + 1) << "step 2: its own commit";
   EXPECT_EQ(st.q.blocked_at, id.value() + 2) << "step 3: its own commit, same lock hold";
-  EXPECT_EQ(st.q.updated_at, st.q.blocked_at);
+  EXPECT_EQ(st.q.key_removed_at, id.value() + 3) << "step 4";
+  EXPECT_EQ(st.q.tombstoned_at, id.value() + 4) << "step 5";
+  EXPECT_EQ(st.q.updated_at, st.q.tombstoned_at);
   EXPECT_EQ(st.q.deadline, kFixedRealTime + 5'000'000) << "real time at authorization + D_cleanup (D13)";
   EXPECT_TRUE(st.q.blockers.empty());
   EXPECT_EQ(st.q.recheck_day, kOpenValidEnd);
-  EXPECT_EQ(tx.last(), st.q.blocked_at) << "three commits, three T";
+  EXPECT_EQ(tx.last(), st.q.tombstoned_at) << "five commits (steps 1-5), five T";
   auto d = store->DumpAll().value();
-  for (const auto& s : d) {
-    if (s.external_id == "S1") {
-      ASSERT_TRUE(s.blocked.has_value());
-      EXPECT_EQ(s.blocked->request_id, id.value());
-      EXPECT_EQ(s.blocked->state, RequestState::kAccessBlocked);
-    } else {
-      EXPECT_FALSE(s.blocked.has_value());
-    }
-  }
-  ExpectReadsErased(*store, "S1", rid);
-  EXPECT_EQ(store->correct("S1", rid, kJan1, kOpenValidEnd, "x").status().code(), Code::kSubjectErasing);
-  // An open request answers with its own id and writes nothing.
+  ASSERT_EQ(d.size(), 1u) << "S1's E and S entries are gone";
+  EXPECT_EQ(d[0].external_id, "S2");
+  EXPECT_FALSE(d[0].blocked.has_value());
+  auto ts = store->status_by_token(st.q.token);
+  ASSERT_TRUE(ts.ok());
+  EXPECT_EQ(ts.value().kind, TokenStatus::Kind::kErased);
+  EXPECT_EQ(ts.value().request_id, id.value());
+  EXPECT_EQ(ts.value().state, kRest) << "the X entry follows the request state";
+  EXPECT_EQ(ts.value().erased_at, st.q.tombstoned_at);
+  ExpectGone(*store, "S1", rid);
+  EXPECT_EQ(store->correct("S1", rid, kJan1, kOpenValidEnd, "x").status().code(), Code::kNotFound);
+  // The subject no longer resolves, so a new request is NOT_FOUND and writes nothing.
   const TxTime before = tx.last();
-  EXPECT_EQ(store->request_erasure("S1").value(), id.value());
+  EXPECT_EQ(store->request_erasure("S1").status().code(), Code::kNotFound);
   EXPECT_EQ(tx.last(), before);
   EXPECT_EQ(store->request_erasure("nobody").status().code(), Code::kNotFound);
   EXPECT_EQ(store->erasure_status(12345).status().code(), Code::kNotFound);
@@ -174,12 +191,12 @@ TEST(T5, RetentionPostponesWithStoredReasonAndAuthorizesOnRetentionUntil) {
   ASSERT_TRUE(store->advance_clock(clock, 1).ok());
   store->WaitForErasureIdle();
   st = StatusOf(*store, id);
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked) << st.ToString();
+  EXPECT_EQ(st.q.state, kRest) << st.ToString();
   EXPECT_EQ(DayOf(st.q.authorized_at), kJun30) << "authorized on exactly the retention_until day";
   EXPECT_TRUE(st.q.blockers.empty()) << "step 3 clears the reason";
   EXPECT_EQ(st.q.recheck_day, kOpenValidEnd);
   EXPECT_EQ(st.q.postponed_at, id + 1) << "kept";
-  ExpectReadsErased(*store, "S000001", rid);
+  ExpectGone(*store, "S000001", rid);
 }
 
 TEST(T5, HoldOnlyPostponesUntilReleaseHold) {
@@ -205,7 +222,7 @@ TEST(T5, HoldOnlyPostponesUntilReleaseHold) {
   ASSERT_TRUE(store->release_hold(hold).ok());
   store->WaitForErasureIdle();
   st = StatusOf(*store, id);
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked) << "authorized on release_hold";
+  EXPECT_EQ(st.q.state, kRest) << "authorized on release_hold";
   EXPECT_GT(st.q.authorized_at, hold);
 }
 
@@ -236,7 +253,7 @@ TEST(T5, RecheckTriggersUpdateTheStoredReason) {
   EXPECT_EQ(st.q.blockers[0].record_id, a);
   ASSERT_TRUE(store->set_retention("S1", a, kMar10).ok());
   store->WaitForErasureIdle();
-  EXPECT_EQ(StatusOf(*store, id).q.state, RequestState::kAccessBlocked) << "set_retention can authorize";
+  EXPECT_EQ(StatusOf(*store, id).q.state, kRest) << "set_retention can authorize";
 }
 
 // Spec section 5 example: RETENTION_ACTIVE until the day, then HOLD_ACTIVE; release -> at once.
@@ -266,7 +283,7 @@ TEST(T5, RetentionThenHoldMatchesTheSpecExample) {
   EXPECT_EQ(st.q.blockers[0], (values::RequestBlocker{1, a, 0, hold, 1})) << "now HOLD_ACTIVE only";
   ASSERT_TRUE(store->release_hold(hold).ok());
   store->WaitForErasureIdle();
-  EXPECT_EQ(StatusOf(*store, id).q.state, RequestState::kAccessBlocked);
+  EXPECT_EQ(StatusOf(*store, id).q.state, kRest);
 }
 
 // ------------------------------------------------------------------- T6 ----
@@ -324,13 +341,13 @@ TEST(T16, PostponedTheDayBeforeAuthorizedOnTheDay) {
   ASSERT_TRUE(store->advance_clock(clock, 1).ok());
   store->WaitForErasureIdle();
   ErasureStatus st = StatusOf(*store, id1);
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked);
+  EXPECT_EQ(st.q.state, kRest);
   EXPECT_EQ(DayOf(st.q.authorized_at), kJun30);
   // A request made on the day itself is authorized at once.
   auto id2 = store->request_erasure("S2").value();
   store->WaitForErasureIdle();
   st = StatusOf(*store, id2);
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked);
+  EXPECT_EQ(st.q.state, kRest);
   EXPECT_EQ(st.q.postponed_at, kNoTxTime);
 }
 
@@ -351,7 +368,7 @@ TEST(Recheck, AnyOperationWakesTheTimerWhenARecheckDayHasCome) {
   (void)store->read_current("S2", other);  // NOT WaitForErasureIdle: the timer must do it
   bool blocked = false;
   for (int i = 0; i < 500 && !blocked; ++i) {
-    blocked = StatusOf(*store, id).q.state == RequestState::kAccessBlocked;
+    blocked = StatusOf(*store, id).q.state == kRest;
     if (!blocked) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   EXPECT_TRUE(blocked) << "the recheck timer authorized the request after an ordinary operation";
@@ -390,8 +407,8 @@ TEST(Recheck, ADayPassedWhileClosedIsCaughtOnOpen) {
   auto store = OpenStore(dir.sub("db"), false, clock, tx);
   ASSERT_NE(store, nullptr);
   store->WaitForErasureIdle();
-  EXPECT_EQ(StatusOf(*store, id).q.state, RequestState::kAccessBlocked);
-  ExpectReadsErased(*store, "S1", rid);
+  EXPECT_EQ(StatusOf(*store, id).q.state, kRest);
+  ExpectGone(*store, "S1", rid);
 }
 
 // ---------------------------------------------------------------- cancel ----
@@ -426,7 +443,7 @@ TEST(Cancel, OnlyPostponedRequestsCanBeCancelled) {
     second = store->request_erasure("S1").value();
     EXPECT_NE(second, cancelled);
     store->WaitForErasureIdle();
-    EXPECT_EQ(StatusOf(*store, second).q.state, RequestState::kAccessBlocked);
+    EXPECT_EQ(StatusOf(*store, second).q.state, kRest);
     EXPECT_EQ(store->cancel_erasure(second).code(), Code::kNotCancellable) << "ACCESS_BLOCKED";
     ASSERT_TRUE(store->Close().ok());
   }
@@ -435,7 +452,7 @@ TEST(Cancel, OnlyPostponedRequestsCanBeCancelled) {
   ASSERT_NE(store, nullptr);
   store->WaitForErasureIdle();
   EXPECT_EQ(StatusOf(*store, cancelled).q.state, RequestState::kCancelled) << "survives a restart";
-  EXPECT_EQ(StatusOf(*store, second).q.state, RequestState::kAccessBlocked);
+  EXPECT_EQ(StatusOf(*store, second).q.state, kRest);
 }
 
 TEST(Cancel, ARequestedRequestIsNotCancellable) {
@@ -511,10 +528,10 @@ TEST(T21, StopAfterBlockPausesAcrossARestartAndResumeClearsIt) {
   const ErasureStatus st = StatusOf(*store, id);
   EXPECT_FALSE(st.q.stop_after_block) << "the resume survives a restart";
   EXPECT_FALSE(st.paused());
-  // Steps 4-7 (key removal, tombstone, cleanup, COMPLETED) come in Prompts 8-12; until then
-  // the request rests at ACCESS_BLOCKED, and T21's key-file and COMPLETED parts wait.
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked);
-  ExpectReadsErased(*store, "S000001", rid);
+  // After resume steps 4-5 ran (key removal, tombstone); the cleanup to COMPLETED is
+  // Prompts 10-12. The key-file part of T21 is in tests/erasure_keys_test.cpp.
+  EXPECT_EQ(st.q.state, kRest);
+  ExpectGone(*store, "S000001", rid);
 }
 
 // Demo steps 4-7 on the fixed dataset (CLAUDE.md demo contract, Evaluation section 2).
@@ -637,7 +654,8 @@ TEST(ErasureCrash, RestartInTheMiddleOfEachStepResumesCorrectly) {
     EXPECT_GE(tx.last(), store->ScanMaxTxTime().value());
     // AUTHORIZED on disk: recovery repeats step 3 before Open returns.
     if (c.on_disk == RequestState::kAuthorized || c.on_disk == RequestState::kAccessBlocked) {
-      EXPECT_EQ(store->read_current("S1", rid).status().code(), Code::kErased) << "before any operation";
+      const Code c0 = store->read_current("S1", rid).status().code();
+      EXPECT_TRUE(c0 == Code::kErased || c0 == Code::kNotFound) << "before any operation: " << CodeName(c0);
     }
     store->WaitForErasureIdle();
     auto all = store->ListErasureRequests().value();
@@ -650,12 +668,13 @@ TEST(ErasureCrash, RestartInTheMiddleOfEachStepResumesCorrectly) {
     ASSERT_EQ(all.size(), 1u);
     const ErasureStatus& st = all[0];
     if (c.eligible) {
-      EXPECT_EQ(st.q.state, RequestState::kAccessBlocked) << st.ToString();
+      EXPECT_EQ(st.q.state, kRest) << st.ToString();
       EXPECT_NE(st.q.authorized_at, kNoTxTime);
       EXPECT_GT(st.q.blocked_at, st.q.authorized_at);
-      ExpectReadsErased(*store, "S1", rid);
+      ExpectGone(*store, "S1", rid);
       auto d = store->DumpAll().value();
-      for (const auto& s : d) EXPECT_EQ(s.blocked.has_value(), s.external_id == "S1");
+      ASSERT_EQ(d.size(), 1u);
+      EXPECT_EQ(d[0].external_id, "S2");
     } else {
       EXPECT_EQ(st.q.state, RequestState::kPostponed) << st.ToString();
       ASSERT_EQ(st.q.blockers.size(), 1u);
@@ -679,9 +698,9 @@ TEST(ErasureCrash, AnErrorInAStepIsRetried) {
   store->WaitForErasureIdle();
   failpoint::DisarmAll();
   const ErasureStatus st = StatusOf(*store, id);
-  EXPECT_EQ(st.q.state, RequestState::kAccessBlocked) << st.ToString();
+  EXPECT_EQ(st.q.state, kRest) << st.ToString();
   EXPECT_EQ(st.q.last_error, 0) << "cleared by the successful write";
-  ExpectReadsErased(*store, "S1", rid);
+  ExpectGone(*store, "S1", rid);
 }
 
 // ----------------------------------------------------------- concurrency ----
@@ -747,7 +766,9 @@ TEST(ErasureConcurrency, ReadsAndWritesDuringARequest) {
   std::thread requester([&] {
     while (!go.load()) std::this_thread::yield();
     while (ok_writes.load() < 30) std::this_thread::yield();
-    auto id = store->request_erasure("S1");
+    // stop_after=block keeps the subject at ACCESS_BLOCKED, so this test is about step 3
+    // exactly (T9 in erasure_keys_test.cpp runs on through step 5).
+    auto id = store->request_erasure("S1", StopAfter::kBlock);
     EXPECT_TRUE(id.ok());
     request_id = id.value();
     store->WaitForErasureIdle();
@@ -840,7 +861,7 @@ TEST(ErasureConcurrency, ManyRequestsWithConcurrentTriggers) {
         const ErasureStatus st = StatusOf(s, ids[i]);
         RequestState want = i % 4 == 0 ? RequestState::kCancelled
                           : i % 4 == 3 ? RequestState::kPostponed
-                                       : RequestState::kAccessBlocked;
+                                       : kRest;
         EXPECT_EQ(st.q.state, want) << ext[i] << ": " << st.ToString();
       }
     };

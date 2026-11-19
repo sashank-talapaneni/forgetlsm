@@ -50,7 +50,23 @@
 #include "engine/status.h"
 #include "engine/value_codec.h"
 
+namespace rocksdb {
+class WriteBatch;
+}
+
 namespace forgetlsm {
+
+// status_by_token result (spec section 3): the only answer about a subject once its
+// external ID mapping is gone.
+struct TokenStatus {
+  enum class Kind { kActive, kErased };
+  Kind kind = Kind::kActive;
+  std::int64_t request_id = 0;          // ERASED: from the X entry
+  values::RequestState state = values::RequestState::kAccessBlocked;  // ERASED: X state
+  std::optional<TxTime> erased_at;      // ERASED and tombstoned: from the M marker
+  std::optional<std::uint64_t> versions_erased;
+  std::string ToString() const;         // "ACTIVE" or "ERASED request=... erased_at=..."
+};
 
 // Configuration flags (D19, Evaluation section 3): A = encrypt off + background cleanup,
 // B = on + background, C = off + prioritized, D = on + prioritized.
@@ -138,6 +154,9 @@ class Store {
   // nothing written when stop_after is not set; NOT_FOUND if unknown.
   Status resume_erasure(std::int64_t request_id);
   Result<ErasureStatus> erasure_status(std::int64_t request_id) const;
+  // X and M entries of a token (spec section 3): ERASED (from ACCESS_BLOCKED on), ACTIVE
+  // (subject exists, no X entry) or NOT_FOUND.
+  Result<TokenStatus> status_by_token(const keys::Token& token) const;
   // Every Q entry in request_id order (tests, later CLI/UI).
   Result<std::vector<ErasureStatus>> ListErasureRequests() const;
   // advance_clock (spec section 3): moves the simulated clock and rechecks postponed
@@ -242,17 +261,24 @@ class Store {
   // calls stamp(T) (per-state timestamps), puts the Q entry and, if write_x, the X entry
   // {request_id, q.state}. request_id 0 means "use T" (step 1). Caller holds the subject
   // lock. Returns T.
+  // extra(T, batch) may add more entries to the same batch (step 5's tombstone).
   Result<TxTime> CommitRequest(std::int64_t request_id, values::RequestValue& q, bool write_x,
-                               const std::function<void(TxTime)>& stamp);
+                               const std::function<void(TxTime)>& stamp,
+                               const std::function<Status(TxTime, rocksdb::WriteBatch&)>& extra = nullptr);
   Status RecoverErasures();             // on Open: rebuild the index, run step 3 where due
   void StartErasureThreads();
   void StopErasureThreads();
   void WorkerLoop();
   void TimerLoop();
-  // Runs the request's next steps under its subject lock (steps 2-3 in P3b).
+  // Runs the request's next steps, each under the locks it needs, until it rests
+  // (postponed, paused, CLEANUP_PENDING or done). Steps 2-5.
   Status RunRequest(std::int64_t request_id);
+  Status RunOneStep(std::int64_t request_id, bool* progressed);
   Status Step2Locked(std::int64_t request_id, values::RequestValue q);
   Status Step3Locked(std::int64_t request_id, values::RequestValue q);
+  Status Step4Locked(std::int64_t request_id, values::RequestValue q);
+  Status Step5(std::int64_t request_id, const keys::Token& token);
+  void RecordStepError(std::int64_t request_id);
   void Enqueue(std::int64_t request_id) const;
   // Recheck trigger (spec section 5): queues the subject's POSTPONED request, if any.
   void RecheckSubject(const keys::Token& token) const;
@@ -284,6 +310,8 @@ class Store {
     std::map<std::int64_t, std::chrono::steady_clock::time_point> delayed;  // retry after an error
     std::map<keys::Token, std::int64_t> open_by_token;  // open request of each subject
     std::map<std::int64_t, std::pair<keys::Token, Day>> postponed;  // request -> (token, recheck_day)
+    // External IDs read from S at step 5, kept in memory only for the cleanup job (D22).
+    std::map<std::int64_t, std::string> external_ids;
     bool busy = false, stop = false, dead = false, timer_kick = false;
     std::thread worker, timer;
   };

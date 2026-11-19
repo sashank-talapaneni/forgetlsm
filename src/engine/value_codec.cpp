@@ -252,4 +252,24 @@ Result<RequestValue> DecodeRequestValue(std::string_view b) {
   return q;
 }
 
+std::string Encode(const ErasedMarkerValue& m) {
+  std::string out(reinterpret_cast<const char*>(m.token.data()), m.token.size());
+  PutLE<std::int64_t>(&out, m.request_id);
+  PutLE<std::int64_t>(&out, m.erased_at);
+  PutLE<std::uint64_t>(&out, m.versions_erased);
+  return out;
+}
+
+Result<ErasedMarkerValue> DecodeErasedMarkerValue(std::string_view b) {
+  if (b.size() != kErasedMarkerValueSize) {
+    return Status::Error("M value has " + std::to_string(b.size()) + " bytes, want 40");
+  }
+  ErasedMarkerValue m;
+  std::memcpy(m.token.data(), b.data(), m.token.size());
+  m.request_id = GetLE<std::int64_t>(b, 16);
+  m.erased_at = GetLE<std::int64_t>(b, 24);
+  m.versions_erased = GetLE<std::uint64_t>(b, 32);
+  return m;
+}
+
 }  // namespace forgetlsm::values
