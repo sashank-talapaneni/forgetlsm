@@ -1,6 +1,18 @@
 # STATUS
-Phase: P5b DONE (Prompt 11: audit log). make test 246/246. Next = Prompt 12 (P6a: A/B poller, inspect_files, T11, T12, T13; make tsan + fresh-clone ci.sh).
+Phase: P6a DONE (Prompt 12: A/B poller, inspect_files, T11-T13). make test 253/253, make tsan 95 clean, fresh clone of fb7cfa6 PASS. Prompts 8-12 job finished. Next = P6b (fl_bench driver, trace generator, statistics export, environment manifest; Gate 3 adds T17 and fl_bench A-D).
 Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 12 ended (2026-11-19)
+- cleanup.cpp: PollFileChecks + PollerLoop (StoreOptions.filecheck_poll_ms, opt-in), inspect_files. Failed A/B polls count no attempt. Replayer runs inspect_files. ADR-16.
+- tests/filecheck_test.cpp (8): T11 A-D (A/B complete after ~462k ops of traffic, ~10 s each; zero fingerprint hits in every file), T12 x2, T13, checkpoint directory, inspect_files, real-time poller.
+- Deliberate failures (restored): no WAL scan -> T12.BackgroundPoll failed; no SST hits -> FileCheck.InspectFiles failed.
+- Gate checks: make test 253/253; make tsan 95 passed, 0 warnings (fixed a test-only race: the injected clock in an audit test is now atomic); `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 scripts/ci.sh` on fb7cfa6 -> PASS 253/253. CPU 59 C.
+- Open questions: SNAPSHOT_OPEN starvation under continuous reads (ADR-14 item 5); demo step 4 text vs spec section 5 (since Prompt 7).
+
+## Next 3 steps (P6b)
+1. T17 (marker content after COMPLETED: dump every CF and the log).
+2. fl_bench: replays a trace in A-D (in-process), latency CSV, statistics export, environment manifest; scripts/gen_traces.py.
+3. Gate 3: T8 complete, T11, T12, T13, T17; fl_bench small trace in A-D.
 
 ## How Prompt 11 ended (2026-11-19)
 - src/engine/audit.{h,cpp}: JSON lines + SHA-256 chain, checkpoint, VerifyLog (5 reasons + first bad seq), AuditLog::Open continues the chain. Store: StoreOptions.log_dir, Emit in steps 1-7, cancel, holds, retention; RecoverAuditEvents (recovered=true); verify_log(). Replayer runs verify_log. ADR-15.
