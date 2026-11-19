@@ -152,3 +152,49 @@ Status: accepted (Working rule 1).
 4. T11's fingerprint: the 32-byte canary in every payload (A, C), and the first 32 ciphertext bytes of one version (B, D). After COMPLETED, every file in the database directory is searched; managed files (.sst, .log) must have zero hits. In this run no other file had any either.
 5. T12 uses the cleanup.skip_compaction failpoint (C, D); for A/B a test shows the poll failing with WAL_HITS and counting no attempt. T13 holds a raw RocksDB snapshot (SNAPSHOT_OPEN), then releases it and the request completes. A subdirectory of the database directory gives CHECKPOINT_PRESENT.
 6. The replayer runs inspect_files (subject_ref), so every trace operation of docs/trace-schema.md is now implemented.
+
+## ADR-17: Snapshot floor, demo step 4, canary in corrections (P6b, Prompt 13; items 1-2 decided by the team)
+1. Snapshot check (supersedes ADR-14's "any open snapshot" rule). Only a snapshot opened before the erasure's block commit (step 3) can fail the check with SNAPSHOT_OPEN. A later snapshot cannot see the subject's data as readable: every read after the block returns ERASED. The engine records the RocksDB sequence number of the block commit (in memory). The check compares it with the property rocksdb.oldest-snapshot-sequence and fails only if the oldest snapshot is older. After a restart the floor is the sequence number at open, because no snapshot outlives the process. If the property cannot be read, or the token has no known request (inspect_files), the check stays strict. Test T13.SteadyReadsStartedAfterTheBlockDoNotDelayCompletion (C, D): readers start after the block and keep at least one snapshot open in about 90% of samples; the request still completes at the first check. The deliberate failure (the old rule) fails it.
+2. Demo step 4. The demo text must list every blocker. On 2027-03-15 that includes the advisory note, whose retention_until is 2027-03-31. docs/PROMPT_PLAN.md (Prompt 15): demo.expected is not locked until step 4 matches the engine output.
+3. Canary in corrections. Every version of a canary record carries the record's 32-byte canary: the canary from the insert line, then the correction's own canonical JSON and filler (BuildPayloadWithCanary; same PRNG rule, no canary draws). A correction of a record without a canary has none. Why: spec section 11 says test subjects carry the canary "at the start of every payload". Under the old rule (a canary only where the line sets canary: true), corrections of a canary subject's records had no canary. T17 and the file check search for the canary, so they would then miss those versions: a corrected value could survive in an SST and the check would still pass. With the rule, a hit anywhere means some version of the subject survived. Tested by Replayer.CorrectionsOfACanaryRecordCarryItsCanary.
+4. T17 checks the following after COMPLETED, in all four configs: a read-only dump of every column family; the M entry is exactly 40 bytes (token, request_id, erased_at = tombstoned_at, versions_erased); the external ID and the big-endian record_ids appear in no key or value; the raw token appears only in the X key, the Q value and M (3 places); in the audit log the token appears only as hex in the "token" field, and the external ID and record_ids never appear. Deliberate failure: step 5 leaves the R range in place, and T17 fails.
+
+## ADR-18: Statistics export, fl_bench, trace generator, manifest (P6b, Prompt 13)
+1. Engine statistics. Store::StatisticsJson() returns one canonical JSON object:
+   - every RocksDB ticker;
+   - per column family: files per level L0-L6, total and live SST bytes, estimated keys;
+   - the deepest level that has files;
+   - the files in the DB directory by type (sst, wal, manifest, options, info_log, other) with count and bytes;
+   - the cleanup counters;
+   - logical_bytes_written;
+   - audit append errors.
+   logical_bytes_written is the encoded version key (32 bytes) plus the plaintext payload of every successful insert_record and correct. It counts only the caller's new version, not the split remainders, which are engine overhead; it is the denominator of write amplification. Failed calls do not count.
+2. Erasure milestones. When a request's state commit returns, the engine stores steady_clock time per state (first occurrence only, in memory, this process only): REQUESTED, AUTHORIZED, ACCESS_BLOCKED, KEY_REMOVED, CLEANUP_PENDING (= t_tombstoned), COMPLETED (= t_clean). The commits come after the durable write and, for key removal, after the directory fsync, as Evaluation section 4 requires. fl_bench leaves t_key_removed empty in A and C, where no key exists (D19).
+3. fl_bench runs one Evaluation section 4 run:
+   - Fresh db, keys and log directories under OUT/work.
+   - The simulated clock starts at the trace header's optional start_day (default 2027-01-01; readers ignore unknown header fields, so old traces still parse).
+   - Load phase, then flush every column family and WaitForCompact, then warm-up and measure.
+   - One worker per trace thread, at most --threads.
+   - The file-check poller is on (--poll-ms, default 1000) for A and B.
+   - Observation lasts until every request is COMPLETED or T_max (--tmax-s, default 600) after the last t_request.
+   - Outputs: latency.csv; erasure_timeline.csv (microseconds since the replay origin, one row per request_erasure line, with a censored flag); statistics.json; summary.json (status counts per op, verify_log result, validity); manifest.json.
+   - Then the work directories are deleted (--keep keeps them).
+   - A run is invalid, and the exit status is 1, if any operation returns something other than OK, ERASED, NOT_FOUND or SUBJECT_ERASING.
+   - The manifest holds:
+     - CPU model and online cores, the cgroup cpu.max quota, RAM, disk model, OS, kernel;
+     - compiler, build type and flags;
+     - RocksDB, OpenSSL and forgetlsm versions;
+     - the git commit and a dirty flag, read at run time from the source tree;
+     - the trace path, its SHA-256 and the seed;
+     - the configuration flags and the pinned RocksDB options;
+     - page_cache_dropped (fl_bench never drops the cache; run_all.sh passes --caches-dropped when it did).
+4. scripts/gen_traces.py (standard library only, seeded, byte-identical output for the same arguments) builds the Evaluation section 3 workload:
+   - Load phase on thread 0: the inserts at the start day with retention_until = the start day, so every target is eligible at the burst.
+   - Corrections ordered by transaction day, with advance_clock lines. The corrected valid day is uniform within the record's first year; the delay is 1-365 days.
+   - Warm-up and measure, round robin over 4 threads, with the 90/10 mix and the read split of the table.
+   - advance_clock(1) every 10,000 measured operations.
+   - The burst at measured operation --burst-at, half the measured phase by default (100,000 of 200,000).
+   - Erasure targets are 5% of the subjects, chosen at random; their records carry the canary.
+   - After the burst, foreground operations choose subjects uniformly among the other subjects. Otherwise reads of erased subjects (fast ERASED or NOT_FOUND returns) would mix into the read-latency metrics.
+   - Presets: default (10,000 subjects, 120,000 load operations) and small (200 subjects, about 8,000 lines, for the Gate 3 test).
+5. Deferred to P9 (run_all.sh): the space-amplification sample at burst start (fl_bench writes statistics only at the end of observation), sync plus page-cache drop between runs, and three runs per cell.
