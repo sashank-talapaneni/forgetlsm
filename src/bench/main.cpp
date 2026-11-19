@@ -324,6 +324,14 @@ int main(int argc, char** argv) {
   // summary.json
   std::map<std::string, std::map<std::string, std::int64_t>> counts;
   std::int64_t unexpected = 0;
+  // First start_us of each phase (analysis splits the measured phase into windows).
+  std::map<std::string, std::int64_t> phase_start;
+  for (const auto& r : records.value()) {
+    auto it = phase_start.find(bench::PhaseName(r.phase));
+    if (it == phase_start.end() || r.start_us < it->second) phase_start[bench::PhaseName(r.phase)] = r.start_us;
+  }
+  json::Value::Object phases;
+  for (const auto& [name, us] : phase_start) phases[name] = Num(us);
   for (const auto& r : records.value()) {
     ++counts[bench::TraceOpName(r.kind)][CodeName(r.status)];
     if (!Expected(r.status)) ++unexpected;
@@ -339,6 +347,7 @@ int main(int argc, char** argv) {
       {"config", Str(config)},
       {"operations", Num(static_cast<std::int64_t>(records.value().size()))},
       {"status_counts", json::Value::MakeObject(std::move(by_op))},
+      {"phase_start_us", json::Value::MakeObject(std::move(phases))},
       {"unexpected_statuses", Num(unexpected)},
       {"valid", json::Value::Bool(unexpected == 0)},
       {"requests", Num(requests)},

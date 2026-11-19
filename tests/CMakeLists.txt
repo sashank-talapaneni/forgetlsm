@@ -90,3 +90,7 @@ set_tests_properties(cli_e2e PROPERTIES TIMEOUT 300)
 # P7b: the ten-step demo against the locked tests/e2e/demo.expected (core freeze).
 add_test(NAME demo COMMAND bash "${CMAKE_SOURCE_DIR}/scripts/demo_check.sh" --bin "$<TARGET_FILE:forgetlsm>")
 set_tests_properties(demo PROPERTIES TIMEOUT 300)
+
+# P7b: PostgreSQL results catalogue (skipped when the database is not reachable).
+add_test(NAME catalogue COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/catalogue.sh" "$<TARGET_FILE:fl_bench>" "${CMAKE_SOURCE_DIR}")
+set_tests_properties(catalogue PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
