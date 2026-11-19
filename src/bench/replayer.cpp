@@ -35,6 +35,14 @@ const char* TraceOpName(TraceOpKind k) {
     case TraceOpKind::kReadBitemporal: return "read_bitemporal";
     case TraceOpKind::kHistory: return "history";
     case TraceOpKind::kAdvanceClock: return "advance_clock";
+    case TraceOpKind::kSetRetention: return "set_retention";
+    case TraceOpKind::kPlaceHold: return "place_hold";
+    case TraceOpKind::kReleaseHold: return "release_hold";
+    case TraceOpKind::kRequestErasure: return "request_erasure";
+    case TraceOpKind::kResumeErasure: return "resume_erasure";
+    case TraceOpKind::kCancelErasure: return "cancel_erasure";
+    case TraceOpKind::kErasureStatus: return "erasure_status";
+    case TraceOpKind::kStatusByToken: return "status_by_token";
   }
   return "?";
 }
@@ -70,16 +78,17 @@ const std::map<std::string, TraceOpKind>& Implemented() {
       {"insert_record", TraceOpKind::kInsertRecord}, {"correct", TraceOpKind::kCorrect},
       {"read_current", TraceOpKind::kReadCurrent},   {"read_valid_at", TraceOpKind::kReadValidAt},
       {"read_known_at", TraceOpKind::kReadKnownAt},  {"read_bitemporal", TraceOpKind::kReadBitemporal},
-      {"history", TraceOpKind::kHistory},            {"advance_clock", TraceOpKind::kAdvanceClock}};
+      {"history", TraceOpKind::kHistory},            {"advance_clock", TraceOpKind::kAdvanceClock},
+      {"set_retention", TraceOpKind::kSetRetention}, {"place_hold", TraceOpKind::kPlaceHold},
+      {"release_hold", TraceOpKind::kReleaseHold},   {"request_erasure", TraceOpKind::kRequestErasure},
+      {"resume_erasure", TraceOpKind::kResumeErasure}, {"cancel_erasure", TraceOpKind::kCancelErasure},
+      {"erasure_status", TraceOpKind::kErasureStatus}, {"status_by_token", TraceOpKind::kStatusByToken}};
   return m;
 }
 
 // Operations of docs/trace-schema.md that later phases implement.
 const std::set<std::string>& Later() {
-  static const std::set<std::string> s = {"set_retention",  "place_hold",      "release_hold",
-                                          "request_erasure", "resume_erasure", "cancel_erasure",
-                                          "erasure_status",  "status_by_token", "verify_log",
-                                          "inspect_files"};
+  static const std::set<std::string> s = {"verify_log", "inspect_files"};
   return s;
 }
 
@@ -94,6 +103,14 @@ const ArgSpec& Spec(TraceOpKind k) {
       {TraceOpKind::kReadBitemporal, {{"external_id", "record_ref", "v", "k"}, {}}},
       {TraceOpKind::kHistory, {{"external_id", "record_ref"}, {}}},
       {TraceOpKind::kAdvanceClock, {{"days"}, {}}},
+      {TraceOpKind::kSetRetention, {{"external_id", "record_ref", "retention_until"}, {}}},
+      {TraceOpKind::kPlaceHold, {{"external_id", "scope"}, {"record_ref"}}},
+      {TraceOpKind::kReleaseHold, {{"hold_ref"}, {}}},
+      {TraceOpKind::kRequestErasure, {{"external_id"}, {"stop_after"}}},
+      {TraceOpKind::kResumeErasure, {{"request_ref"}, {}}},
+      {TraceOpKind::kCancelErasure, {{"request_ref"}, {}}},
+      {TraceOpKind::kErasureStatus, {{"request_ref"}, {}}},
+      {TraceOpKind::kStatusByToken, {{"subject_ref"}, {}}},
   };
   return m.at(k);
 }
@@ -253,6 +270,47 @@ class TraceParser {
       }
       op.record_ref = ref.value();
     }
+    // hold_ref, request_ref, subject_ref: an earlier line of the right op, same thread or an
+    // earlier phase (ADR-3 item 2).
+    struct RefSpec {
+      const char* name;
+      TraceOpKind target;
+      std::uint64_t* out;
+    };
+    for (const RefSpec& r : {RefSpec{"hold_ref", TraceOpKind::kPlaceHold, &op.hold_ref},
+                             RefSpec{"request_ref", TraceOpKind::kRequestErasure, &op.request_ref},
+                             RefSpec{"subject_ref", TraceOpKind::kInsertRecord, &op.subject_ref}}) {
+      const json::Value* x = args.find(r.name);
+      if (x == nullptr) continue;
+      auto ref = AsUint64(*x, r.name);
+      if (!ref.ok()) return ref.status();
+      const std::string name = r.name;
+      if (ref.value() < 1 || ref.value() >= op.seq) {
+        return Status::Error(name + " " + std::to_string(ref.value()) + " must name an earlier line");
+      }
+      const LineInfo& target = lines_[ref.value() - 1];
+      if (target.kind != r.target) {
+        return Status::Error(name + " " + std::to_string(ref.value()) + " is not a " + TraceOpName(r.target) + " line");
+      }
+      if (target.thread != op.thread && !(target.phase < op.phase)) {
+        return Status::Error(name + " " + std::to_string(ref.value()) +
+                             " is in another thread of the same phase (ADR-3: same thread or an earlier phase)");
+      }
+      *r.out = ref.value();
+    }
+    if (const json::Value* x = args.find("scope")) {
+      if (!x->is_string() || (x->as_string() != "SUBJECT" && x->as_string() != "RECORD")) {
+        return Status::Error("scope must be \"SUBJECT\" or \"RECORD\"");
+      }
+      op.scope = x->as_string() == "SUBJECT" ? values::HoldScope::kSubject : values::HoldScope::kRecord;
+      if ((op.scope == values::HoldScope::kRecord) != (args.find("record_ref") != nullptr)) {
+        return Status::Error("record_ref is required for RECORD scope and not allowed for SUBJECT");
+      }
+    }
+    if (const json::Value* x = args.find("stop_after")) {
+      if (!x->is_string() || x->as_string() != "block") return Status::Error("stop_after must be \"block\"");
+      op.stop_after_block = true;
+    }
     for (const char* key : {"valid_from", "retention_until", "v"}) {
       if (const json::Value* x = args.find(key)) {
         auto d = AsDay(*x, key);
@@ -329,6 +387,13 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
   // insert and read only later in the same thread or in a later phase (after the phase
   // barrier), so it needs no lock.
   std::vector<std::uint64_t> record_ids(trace.ops.size() + 1, 0);
+  // Same rule for holds, requests and the tokens of subject-creating inserts.
+  std::vector<std::int64_t> hold_ids(trace.ops.size() + 1, 0), request_ids(trace.ops.size() + 1, 0);
+  std::vector<keys::Token> tokens(trace.ops.size() + 1);
+  std::vector<bool> token_known(trace.ops.size() + 1, false), wants_token(trace.ops.size() + 1, false);
+  for (const TraceOp& op : trace.ops) {
+    if (op.subject_ref != 0) wants_token[op.subject_ref] = true;
+  }
   const auto t0 = Clock::now();
 
   auto run_one = [&](const TraceOp& op) {
@@ -349,6 +414,13 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
         if (x.ok()) {
           record_ids[op.seq] = x.value();
           out = " " + std::to_string(x.value());
+          if (wants_token[op.seq]) {
+            auto t = store_.TokenOf(op.external_id);
+            if (t.ok()) {
+              tokens[op.seq] = t.value();
+              token_known[op.seq] = true;
+            }
+          }
         }
         break;
       }
@@ -379,16 +451,72 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
         if (x.ok()) out = VersionsText(x.value());
         break;
       }
-      case TraceOpKind::kAdvanceClock:
-        st = clock_.advance_days(op.days);
-        if (st.ok()) out = " day " + FormatDay(clock_.today());
+      case TraceOpKind::kAdvanceClock: {
+        auto x = store_.advance_clock(clock_, op.days);  // moves the clock and rechecks
+        st = x.status();
+        if (x.ok()) out = " day " + FormatDay(x.value());
         break;
+      }
+      case TraceOpKind::kSetRetention:
+        st = store_.set_retention(op.external_id, rid, op.retention_until);
+        break;
+      case TraceOpKind::kPlaceHold: {
+        auto x = store_.place_hold(op.external_id, op.scope, op.scope == values::HoldScope::kRecord ? rid : 0);
+        st = x.status();
+        if (x.ok()) {
+          hold_ids[op.seq] = x.value();
+          out = " " + std::to_string(x.value());
+        }
+        break;
+      }
+      case TraceOpKind::kReleaseHold:
+        st = hold_ids[op.hold_ref] == 0 ? Status::NotFound("hold_ref names a failed place_hold")
+                                         : store_.release_hold(hold_ids[op.hold_ref]);
+        break;
+      case TraceOpKind::kRequestErasure: {
+        auto x = store_.request_erasure(op.external_id, op.stop_after_block ? StopAfter::kBlock : StopAfter::kNone);
+        st = x.status();
+        if (x.ok()) {
+          request_ids[op.seq] = x.value();
+          out = " " + std::to_string(x.value());
+        }
+        break;
+      }
+      case TraceOpKind::kResumeErasure:
+      case TraceOpKind::kCancelErasure:
+      case TraceOpKind::kErasureStatus: {
+        const std::int64_t id = request_ids[op.request_ref];
+        if (id == 0) {
+          st = Status::NotFound("request_ref names a failed request_erasure");
+        } else if (op.kind == TraceOpKind::kResumeErasure) {
+          st = store_.resume_erasure(id);
+        } else if (op.kind == TraceOpKind::kCancelErasure) {
+          st = store_.cancel_erasure(id);
+        } else {
+          auto x = store_.erasure_status(id);
+          st = x.status();
+          if (x.ok()) out = "; " + x.value().ToString();
+        }
+        break;
+      }
+      case TraceOpKind::kStatusByToken: {
+        if (!token_known[op.subject_ref]) {
+          st = Status::NotFound("subject_ref names an insert that did not create a subject");
+        } else {
+          auto x = store_.status_by_token(tokens[op.subject_ref]);
+          st = x.status();
+          if (x.ok()) out = "; " + x.value().ToString();
+        }
+        break;
+      }
     }
     const auto end = Clock::now();
     r.start_us = std::chrono::duration_cast<std::chrono::microseconds>(start - t0).count();
     r.latency_us = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
     r.status = st.code();
     r.output = st.ToString() + out;
+    // Deterministic mode: request states are deterministic too (outside the timed span).
+    if (options.deterministic) store_.WaitForErasureIdle();
   };
 
   for (Phase phase : {Phase::kLoad, Phase::kWarmup, Phase::kMeasure}) {

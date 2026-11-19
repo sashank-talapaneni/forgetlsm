@@ -143,6 +143,11 @@ class Store {
   // NOT_FOUND for an unknown subject, SUBJECT_ERASING when blocked.
   Result<Eligibility> EvaluateEligibility(const std::string& external_id) const;
 
+  // The token an external ID maps to (tools: the replayer's subject_ref, tests).
+  Result<keys::Token> TokenOf(const std::string& external_id) const {
+    return ResolveSubject(rocksdb::ReadOptions(), external_id);
+  }
+
   // ---- erasure (spec sections 3 and 6, ADR-1, ADR-11) ----
   // Step 1: persists a REQUESTED Q entry (synchronous write) and queues it for the worker.
   // request_id = the commit's T. NOT_FOUND for an unknown subject; an open request (not

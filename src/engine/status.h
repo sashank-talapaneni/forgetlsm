@@ -78,7 +78,8 @@ class Result {
     assert(ok());
     return *value_;
   }
-  T&& value() && {
+  // By value (moved out), so `for (auto& x : f().value())` over a temporary is safe.
+  T value() && {
     assert(ok());
     return std::move(*value_);
   }

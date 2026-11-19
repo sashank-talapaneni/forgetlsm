@@ -51,7 +51,9 @@ ReplayRun Replay(const Trace& trace, const ReplayOptions& options, const std::st
   TempDir dir(tag);
   SimClock clock(kJan1);
   TxTimeSource tx(clock);
-  auto store = Store::Open(dir.sub("db"), true, clock, tx);
+  StoreOptions so;
+  so.real_time_us = [] { return std::int64_t{1'800'000'000'000'000}; };  // deterministic deadlines
+  auto store = Store::Open(dir.sub("db"), true, clock, tx, nullptr, so);
   if (!store.ok()) {
     out.error = store.status().ToString();
     return out;
@@ -63,7 +65,10 @@ ReplayRun Replay(const Trace& trace, const ReplayOptions& options, const std::st
     return out;
   }
   out.records = std::move(r).value();
+  store.value()->WaitForErasureIdle();
   out.state = StateText(*store.value());
+  // Request states (T15): every Q entry, all fields.
+  for (const ErasureStatus& q : store.value()->ListErasureRequests().value()) out.state += q.ToString() + "\n";
   StoreInvariantChecker checker;
   Status inv = checker.Check(*store.value());
   if (!inv.ok()) out.error = "I1-I4: " + inv.ToString();
@@ -246,8 +251,13 @@ TEST(Replayer, RejectsMalformedLinesWithTheLineNumber) {
       {kHeader + kInsert + Line2("lunch", 0, "history", h), "trace line 3: phase must be load, warmup or measure"},
       {kHeader + kInsert + Line2("load", -1, "history", h), "trace line 3: thread must be in"},
       {kHeader + kInsert + Line2("load", 0, "frobnicate", h), "trace line 3: unknown op \"frobnicate\""},
-      {kHeader + kInsert + Line2("load", 0, "request_erasure", "\"external_id\": \"S000001\""),
-       "trace line 3: op request_erasure is not implemented yet"},
+      {kHeader + kInsert + Line2("load", 0, "verify_log", ""), "trace line 3: op verify_log is not implemented yet"},
+      {kHeader + kInsert + Line2("load", 0, "release_hold", "\"hold_ref\": 1"),
+       "trace line 3: release_hold: hold_ref 1 is not a place_hold line"},
+      {kHeader + kInsert + Line2("load", 0, "place_hold", "\"external_id\": \"S000001\", \"scope\": \"RECORD\""),
+       "record_ref is required for RECORD scope"},
+      {kHeader + kInsert + Line2("load", 0, "request_erasure", "\"external_id\": \"S000001\", \"stop_after\": \"key\""),
+       "stop_after must be"},
       {kHeader + kInsert + Line2("load", 0, "history", h + ", \"extra\": 1"),
        "trace line 3: history: unknown argument \"extra\""},
       {kHeader + kInsert + Line2("load", 0, "history", "\"external_id\": \"S000001\""),
@@ -279,6 +289,40 @@ TEST(Replayer, RejectsMalformedLinesWithTheLineNumber) {
   }
   // A ref to a line of another thread IS allowed from a later phase.
   EXPECT_TRUE(ParseText(kHeader + kInsert + Line2("measure", 3, "history", h)).ok());
+}
+
+// T15 with erasure (ADR-9 item 2: "request states join T15 when erasure exists"): a trace
+// with retention changes, holds, requests (some with stop_after=block), cancels, resumes,
+// erasure_status and status_by_token, replayed twice in deterministic mode.
+TEST(T15, ErasureTraceReplaysIdenticallyWithRequestStates) {
+  testing::TraceGenOptions o;
+  o.erasure = true;
+  auto trace = ParseText(testing::GenerateTrace(21, o));
+  ASSERT_TRUE(trace.ok()) << trace.status().ToString();
+  ReplayOptions det;
+  det.deterministic = true;
+  ReplayRun a = Replay(trace.value(), det, "t15e");
+  ReplayRun b = Replay(trace.value(), det, "t15f");
+  ASSERT_TRUE(a.error.empty()) << a.error;
+  ASSERT_TRUE(b.error.empty()) << b.error;
+  std::map<std::string, int> by;
+  for (std::size_t i = 0; i < a.records.size(); ++i) {
+    ASSERT_EQ(a.records[i].output, b.records[i].output) << "seq " << a.records[i].seq;
+    ++by[std::string(bench::TraceOpName(a.records[i].kind)) + " " + CodeName(a.records[i].status)];
+    EXPECT_NE(a.records[i].status, Code::kError) << a.records[i].output;
+  }
+  EXPECT_EQ(a.state, b.state);
+  int states = 0;
+  for (const char* st : {"POSTPONED", "CLEANUP_PENDING", "ACCESS_BLOCKED", "CANCELLED"}) {
+    if (a.state.find(st) != std::string::npos) ++states;
+  }
+  EXPECT_GE(states, 3) << "the trace reaches several request states:\n" << a.state.substr(a.state.size() > 3000 ? a.state.size() - 3000 : 0);
+  EXPECT_GT(by["request_erasure OK"], 0);
+  EXPECT_GT(by["erasure_status OK"], 0);
+  EXPECT_GT(by["status_by_token OK"], 0);
+  std::printf("T15 erasure trace: %zu lines;", a.records.size());
+  for (const auto& [k, n] : by) std::printf(" %s=%d", k.c_str(), n);
+  std::printf("\n");
 }
 
 }  // namespace

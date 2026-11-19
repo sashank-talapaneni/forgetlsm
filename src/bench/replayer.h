@@ -6,9 +6,10 @@
 // in that order, thread >= 0, a known op, exactly the documented args (unknown keys are
 // an error), valid dates, and refs that point to an earlier line of the right op in the
 // same thread or in an earlier phase. A malformed trace is rejected as a whole with
-// "trace line N: <reason>". Operations that later phases implement (retention, holds,
-// erasure, verify_log, inspect_files, status_by_token) are rejected for now with
-// "not implemented yet".
+// "trace line N: <reason>". verify_log and inspect_files (Prompts 11-12) are rejected for
+// now with "not implemented yet".
+// In deterministic mode the replayer waits for the erasure worker to go idle after every
+// line, so request states are part of the deterministic outputs (T15, ADR-9 item 2).
 //
 // Replayer::Run replays the phases in order (every thread of a phase finishes before the
 // next phase starts). Within a phase each trace thread replays its own lines in seq
@@ -39,6 +40,14 @@ enum class TraceOpKind {
   kReadBitemporal,
   kHistory,
   kAdvanceClock,
+  kSetRetention,
+  kPlaceHold,
+  kReleaseHold,
+  kRequestErasure,
+  kResumeErasure,
+  kCancelErasure,
+  kErasureStatus,
+  kStatusByToken,
 };
 const char* TraceOpName(TraceOpKind k);
 
@@ -57,6 +66,11 @@ struct TraceOp {
   Day v = 0;
   TxTime k = 0;
   std::int32_t days = 0;
+  std::uint64_t hold_ref = 0;     // seq of the place_hold line
+  std::uint64_t request_ref = 0;  // seq of the request_erasure line
+  std::uint64_t subject_ref = 0;  // seq of the insert_record line that created the subject
+  values::HoldScope scope = values::HoldScope::kSubject;
+  bool stop_after_block = false;
 };
 
 struct Trace {
