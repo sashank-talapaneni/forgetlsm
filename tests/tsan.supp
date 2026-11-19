@@ -26,3 +26,15 @@ race:rocksdb::Arena::~Arena
 # after compaction while a Get that held a reference compared against it; the reference
 # counting is RocksDB-internal and uninstrumented. Visible since on-demand compaction.
 race:rocksdb::Version::Unref
+# Prompt 13 (P6b), 2026-11-19: same class as Version::Unref. In ErasureConcurrency.
+# ManyRequestsWithConcurrentTriggers the WRITE was operator delete inside
+# rocksdb::DBImpl::PurgeObsoleteFiles (a 'rocksdb:low' thread freeing an obsolete file's
+# metadata after compaction) and the READ an earlier BytewiseComparator memcmp of a Get in
+# the erasure worker that held a SuperVersion reference. RocksDB-owned memory only.
+race:rocksdb::DBImpl::PurgeObsoleteFiles
+# Prompt 13 (P6b): same class. In T13.SteadyReadsStartedAfterTheBlockDoNotDelayCompletion
+# the WRITE was close() of an obsolete SST's descriptor in
+# rocksdb::PosixRandomAccessFile::~PosixRandomAccessFile (table cache eviction on a RocksDB
+# thread after compaction) and the READ an earlier pread of a Get that held the table
+# cache handle (an uninstrumented RocksDB reference count). RocksDB-owned descriptor only.
+race:rocksdb::PosixRandomAccessFile::~PosixRandomAccessFile
