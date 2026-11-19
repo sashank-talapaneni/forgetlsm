@@ -434,6 +434,7 @@ Status Store::Step5(std::int64_t request_id, const keys::Token& token) {
     std::lock_guard<std::mutex> g(er_->mu);
     er_->external_ids[request_id] = external_id;  // memory only (D22)
   }
+  EnqueueCleanup({request_id, token, external_id, v.deadline, v.authorized_at});
   FL_FAILPOINT("erasure.step5.after_write", request_id);
   return Status::Ok();
 }
@@ -511,7 +512,11 @@ Status Store::RecoverErasures() {
         case RequestState::kKeyRemoved:  // -> step 5
           er_->queue.insert(r.request_id);
           break;
-        default:  // CLEANUP_PENDING: back into the cleanup queue (Prompt 10)
+        case RequestState::kCleanupPending:  // back into the cleanup queue (C, D)
+          // External ID unknown after a restart (D22): whole E prefix, not checked.
+          EnqueueCleanup({r.request_id, r.q.token, std::nullopt, r.q.deadline, r.q.authorized_at});
+          break;
+        default:
           break;
       }
     }
@@ -586,6 +591,8 @@ void Store::WaitForErasureIdle() const {
   er_->idle_cv.wait(g, [&] {
     return er_->dead || er_->stop || (er_->queue.empty() && er_->delayed.empty() && !er_->busy);
   });
+  g.unlock();
+  WaitForCleanupIdle();  // the worker enqueues cleanup at step 5; cleanup never feeds it back
 }
 
 bool Store::ErasureWorkerCrashed() const {
@@ -596,6 +603,7 @@ bool Store::ErasureWorkerCrashed() const {
 void Store::StartErasureThreads() {
   er_->worker = std::thread([this] { WorkerLoop(); });
   er_->timer = std::thread([this] { TimerLoop(); });
+  StartCleanupThreads();
 }
 
 void Store::StopErasureThreads() {
@@ -609,6 +617,7 @@ void Store::StopErasureThreads() {
   }
   if (er_->worker.joinable()) er_->worker.join();
   if (er_->timer.joinable()) er_->timer.join();
+  StopCleanupThreads();  // after the worker: it is the one that enqueues cleanup jobs
 }
 
 void Store::WorkerLoop() {

@@ -1,0 +1,304 @@
+// Cleanup scheduler (spec sections 6 steps 6-7 and 7; D13, D14, D15; ADR-14).
+//
+// Configurations C and D: jobs wait in an earliest-deadline-first queue (ties: older
+// authorized_at). B worker threads (B = StoreOptions.cleanup_budget) each run one group
+// at a time, so at most B jobs run at once. A group flushes every column family (waiting
+// for completion), then runs CompactRange with bottommost_level_compaction = kForce on
+// each range of its job(s), then the file check per job. Pass: COMPLETED (X follows Q).
+// Fail: attempt + 1 (NEEDS_ATTENTION from cleanup_max_attempts on), retried after
+// cleanup_retry_ms. Coalescing (flag): if at least two queued jobs have deadlines within
+// the next coalesce_window_us, they run as one group with one CompactRange per column
+// family over [smallest start, largest end] of their ranges, provided the approximate
+// size of those spans is at most coalesce_max_bytes; otherwise they run separately in
+// deadline order.
+// Configurations A and B: no job; the file-check poller arrives in Prompt 12, so their
+// requests rest at CLEANUP_PENDING until then.
+#include <rocksdb/db.h>
+#include <rocksdb/options.h>
+
+#include <algorithm>
+
+#include "engine/failpoint.h"
+#include "engine/store.h"
+
+namespace forgetlsm {
+
+using values::RequestState;
+using values::RequestValue;
+
+namespace {
+
+// Direct failpoint hit (compiled out of builds without FL_FAILPOINTS).
+Status FpHit(const char* name, std::int64_t context) {
+#ifdef FL_FAILPOINTS
+  return failpoint::Hit(name, context);
+#else
+  (void)name;
+  (void)context;
+  return Status::Ok();
+#endif
+}
+
+bool SkipCompaction(std::int64_t request_id) {
+  // T12: an armed error at this failpoint skips the flush and compaction (not the check).
+  return !FpHit("cleanup.skip_compaction", request_id).ok();
+}
+
+}  // namespace
+
+void Store::EnqueueCleanup(CleanupJob job) const {
+  if (options_.cleanup != CleanupMode::kPrioritized) return;  // A, B: poller (Prompt 12)
+  std::lock_guard<std::mutex> g(cr_->mu);
+  cr_->delayed.erase(job.request_id);
+  for (auto it = cr_->queue.begin(); it != cr_->queue.end(); ++it) {
+    if (it->second.request_id == job.request_id) {
+      cr_->queue.erase(it);
+      break;
+    }
+  }
+  cr_->queue.emplace(std::make_tuple(job.deadline, job.authorized_at, job.request_id), std::move(job));
+  cr_->work_cv.notify_one();
+}
+
+void Store::StartCleanupThreads() {
+  if (options_.cleanup != CleanupMode::kPrioritized) return;
+  const int b = std::max(1, options_.cleanup_budget);
+  for (int i = 0; i < b; ++i) cr_->workers.emplace_back([this] { CleanupLoop(); });
+}
+
+void Store::StopCleanupThreads() {
+  if (!cr_) return;
+  {
+    std::lock_guard<std::mutex> g(cr_->mu);
+    cr_->stop = true;
+    cr_->work_cv.notify_all();
+    cr_->idle_cv.notify_all();
+  }
+  for (auto& t : cr_->workers) {
+    if (t.joinable()) t.join();
+  }
+  cr_->workers.clear();
+}
+
+void Store::SetCleanupPaused(bool paused) {
+  std::lock_guard<std::mutex> g(cr_->mu);
+  cr_->paused = paused;
+  cr_->work_cv.notify_all();
+  cr_->idle_cv.notify_all();
+}
+
+CleanupStats Store::cleanup_stats() const {
+  std::lock_guard<std::mutex> g(cr_->mu);
+  return cr_->stats;
+}
+
+std::optional<FileCheckResult> Store::last_file_check(std::int64_t request_id) const {
+  std::lock_guard<std::mutex> g(cr_->mu);
+  auto it = cr_->last_check.find(request_id);
+  if (it == cr_->last_check.end()) return std::nullopt;
+  return it->second;
+}
+
+void Store::WaitForCleanupIdle() const {
+  if (options_.cleanup != CleanupMode::kPrioritized) return;
+  std::unique_lock<std::mutex> g(cr_->mu);
+  cr_->idle_cv.wait(g, [&] {
+    if (cr_->stop) return true;
+    if (cr_->paused) return cr_->running == 0;
+    return cr_->queue.empty() && cr_->delayed.empty() && cr_->running == 0;
+  });
+}
+
+void Store::CleanupLoop() {
+  std::unique_lock<std::mutex> g(cr_->mu);
+  while (true) {
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = cr_->delayed.begin(); it != cr_->delayed.end();) {
+      if (it->second.first <= now) {
+        CleanupJob& j = it->second.second;
+        cr_->queue.emplace(std::make_tuple(j.deadline, j.authorized_at, j.request_id), j);
+        it = cr_->delayed.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (cr_->stop) break;
+    if (cr_->paused || cr_->queue.empty()) {
+      cr_->idle_cv.notify_all();
+      if (cr_->paused || cr_->delayed.empty()) {
+        cr_->work_cv.wait(g);
+      } else {
+        auto next = std::min_element(cr_->delayed.begin(), cr_->delayed.end(), [](const auto& a, const auto& b) {
+          return a.second.first < b.second.first;
+        });
+        cr_->work_cv.wait_until(g, next->second.first);
+      }
+      continue;
+    }
+    // Earliest deadline first.
+    std::vector<CleanupJob> group = {cr_->queue.begin()->second};
+    cr_->queue.erase(cr_->queue.begin());
+    bool merged = false;
+    if (options_.coalesce) {
+      const std::int64_t horizon = RealTimeUs() + options_.coalesce_window_us;
+      if (group[0].deadline <= horizon) {
+        std::vector<CleanupJob> more;
+        for (const auto& [key, job] : cr_->queue) {
+          if (job.deadline <= horizon) more.push_back(job);
+        }
+        if (!more.empty()) {
+          // Size of the merged spans (files and memtables), one span per column family.
+          std::vector<CleanupJob> candidate = group;
+          candidate.insert(candidate.end(), more.begin(), more.end());
+          std::map<int, keys::KeyRange> span;
+          for (const CleanupJob& j : candidate) {
+            for (const CleanupRange& r : SubjectCleanupRanges(j.token, j.external_id, true)) {
+              auto it = span.find(r.cf);
+              if (it == span.end()) {
+                span[r.cf] = r.range;
+              } else {
+                it->second.start = std::min(it->second.start, r.range.start);
+                it->second.end = std::max(it->second.end, r.range.end);
+              }
+            }
+          }
+          std::uint64_t bytes = 0;
+          rocksdb::ColumnFamilyHandle* cfs[] = {db_->versions(), db_->subject_index(), db_->policy_state(),
+                                                db_->audit_meta()};
+          rocksdb::SizeApproximationOptions so;
+          so.include_memtables = true;
+          so.include_files = true;
+          for (const auto& [cf, r] : span) {
+            rocksdb::Range range(r.start, r.end);
+            std::uint64_t size = 0;
+            if (db_->raw()->GetApproximateSizes(so, cfs[cf], &range, 1, &size).ok()) bytes += size;
+          }
+          if (bytes <= options_.coalesce_max_bytes) {
+            merged = true;
+            for (const CleanupJob& j : more) {
+              cr_->queue.erase(std::make_tuple(j.deadline, j.authorized_at, j.request_id));
+            }
+            group = std::move(candidate);
+          }
+        }
+      }
+    }
+    ++cr_->running;
+    cr_->stats.max_running = std::max(cr_->stats.max_running, cr_->running);
+    ++cr_->stats.groups_started;
+    if (merged) {
+      ++cr_->stats.merged_groups;
+      cr_->stats.merged.emplace_back();
+      for (const CleanupJob& j : group) cr_->stats.merged.back().push_back(j.request_id);
+    }
+    for (const CleanupJob& j : group) {
+      ++cr_->stats.jobs_started;
+      cr_->stats.start_order.push_back(j.request_id);
+    }
+    g.unlock();
+    std::vector<CleanupJob> failed = RunCleanupGroup(group, merged);
+    g.lock();
+    --cr_->running;
+    const auto retry_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.cleanup_retry_ms);
+    for (CleanupJob& j : failed) cr_->delayed[j.request_id] = {retry_at, std::move(j)};
+    cr_->idle_cv.notify_all();
+    cr_->work_cv.notify_all();
+  }
+  cr_->idle_cv.notify_all();
+}
+
+std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJob>& group, bool merged) {
+  for (const CleanupJob& j : group) (void)FpHit("cleanup.job_start", j.request_id);  // observation
+  rocksdb::ColumnFamilyHandle* cfs[] = {db_->versions(), db_->subject_index(), db_->policy_state(),
+                                        db_->audit_meta()};
+  bool skip = false;
+  for (const CleanupJob& j : group) skip = SkipCompaction(j.request_id) || skip;
+  std::uint64_t calls = 0;
+  if (!skip) {
+    // D14: flush every column family and wait, then CompactRange (kForce) per range.
+    rocksdb::FlushOptions fo;
+    fo.wait = true;
+    std::vector<rocksdb::ColumnFamilyHandle*> all = {db_->raw()->DefaultColumnFamily(), cfs[0], cfs[1], cfs[2],
+                                                     cfs[3]};
+    (void)db_->raw()->Flush(fo, all);  // an error shows up as a failed file check
+    rocksdb::CompactRangeOptions co;
+    co.bottommost_level_compaction = rocksdb::BottommostLevelCompaction::kForce;
+    co.exclusive_manual_compaction = false;  // B jobs may compact at the same time
+    auto compact = [&](int cf, const keys::KeyRange& r) {
+      rocksdb::Slice b(r.start), e(r.end);
+      (void)db_->raw()->CompactRange(co, cfs[cf], &b, &e);
+      ++calls;
+    };
+    if (merged) {
+      std::map<int, keys::KeyRange> span;
+      for (const CleanupJob& j : group) {
+        for (const CleanupRange& r : SubjectCleanupRanges(j.token, j.external_id, true)) {
+          auto it = span.find(r.cf);
+          if (it == span.end()) {
+            span[r.cf] = r.range;
+          } else {
+            it->second.start = std::min(it->second.start, r.range.start);
+            it->second.end = std::max(it->second.end, r.range.end);
+          }
+        }
+      }
+      for (const auto& [cf, r] : span) compact(cf, r);
+    } else {
+      for (const CleanupJob& j : group) {
+        for (const CleanupRange& r : SubjectCleanupRanges(j.token, j.external_id, true)) compact(r.cf, r.range);
+      }
+    }
+  }
+  if (!skip) {
+    // The flush leaves the old WAL and the compaction leaves the input SSTs obsolete;
+    // RocksDB deletes them later in the background. Re-enabling file deletions runs a
+    // full obsolete-file scan and purge in this thread, so the check sees only files
+    // that are still in use (ADR-14 item 4).
+    if (db_->raw()->DisableFileDeletions().ok()) (void)db_->raw()->EnableFileDeletions();
+  }
+  {
+    std::lock_guard<std::mutex> g(cr_->mu);
+    cr_->stats.compact_range_calls += calls;
+  }
+  std::vector<CleanupJob> failed;
+  for (const CleanupJob& j : group) {
+    if (!CompleteOrFail(j)) failed.push_back(j);
+  }
+  return failed;
+}
+
+// Step 7: file check; COMPLETED on pass, attempt + 1 on failure. Returns true when done
+// (passed, or the request is no longer CLEANUP_PENDING).
+bool Store::CompleteOrFail(const CleanupJob& job) {
+  const FileCheckResult fc = RunFileCheck(*db_, job.token, job.external_id);
+  {
+    std::lock_guard<std::mutex> g(cr_->mu);
+    cr_->last_check[job.request_id] = fc;
+    if (fc.passed()) ++cr_->stats.checks_passed;
+    else ++cr_->stats.checks_failed;
+  }
+  auto q = ReadRequest(job.request_id);
+  if (!q.ok()) return q.status().code() == Code::kNotFound;  // unknown: drop; I/O error: retry
+  if (q.value().state != RequestState::kCleanupPending) return true;
+  RequestValue v = q.value();
+  if (fc.passed()) {
+    const std::int64_t now = RealTimeUs();
+    if (now > v.deadline) {
+      std::lock_guard<std::mutex> g(cr_->mu);
+      ++cr_->stats.deadline_missed;  // DEADLINE_MISSED event with the lateness (Prompt 11)
+      cr_->stats.last_lateness_us = now - v.deadline;
+    }
+    if (!FpHit("cleanup.before_complete", job.request_id).ok()) return false;
+    v.state = RequestState::kCompleted;
+    v.last_error = 0;
+    auto t = CommitRequest(job.request_id, v, true, [&](TxTime at) { v.completed_at = at; });
+    return t.ok();
+  }
+  // CLEANUP_CHECK_FAILED (Prompt 11 logs it): attempt + 1, NEEDS_ATTENTION after the limit.
+  v.attempt += 1;
+  if (static_cast<int>(v.attempt) >= options_.cleanup_max_attempts) v.needs_attention = true;
+  (void)CommitRequest(job.request_id, v, false, nullptr);
+  return false;
+}
+
+}  // namespace forgetlsm

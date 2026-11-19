@@ -1,9 +1,11 @@
 add_library(forgetlsm_engine STATIC
   aes_gcm_codec.cpp
+  cleanup.cpp
   bitemporal.cpp
   clock.cpp
   db.cpp
   erasure.cpp
+  filecheck.cpp
   keys.cpp
   invariants.cpp
   json.cpp

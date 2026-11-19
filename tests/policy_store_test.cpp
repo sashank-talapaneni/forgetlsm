@@ -356,8 +356,11 @@ TEST(ErasureCheck, ConcurrentReadsAndWritesNeverSeeAHalfState) {
     pool.emplace_back([&] {
       while (!go.load()) std::this_thread::yield();
       bool seen_erased = false;
-      for (int i = 0; i < 400; ++i) {
+      // At least 400 reads, and at least 5 started after the X write (under load the
+      // blocker can be late).
+      for (int i = 0, post = 0; (i < 400 || post < 5) && i < 1000000; ++i) {
         const bool after = blocked_done.load();
+        if (after) ++post;
         auto h = store->history("S1", rid);
         if (h.ok()) {
           // A full, consistent record: believed versions cover valid time without overlap.
@@ -375,8 +378,9 @@ TEST(ErasureCheck, ConcurrentReadsAndWritesNeverSeeAHalfState) {
   for (unsigned w = 0; w < writers; ++w) {
     pool.emplace_back([&, w] {
       while (!go.load()) std::this_thread::yield();
-      for (int i = 0; i < 150; ++i) {
+      for (int i = 0, post = 0; (i < 150 || post < 5) && i < 1000000; ++i) {
         const bool after = blocked_done.load();
+        if (after) ++post;
         auto c = store->correct("S1", rid, kJan1 + static_cast<Day>((w * 150 + i) % 300), kOpenValidEnd,
                                 "p" + std::to_string(w) + "-" + std::to_string(i));
         if (c.ok()) {

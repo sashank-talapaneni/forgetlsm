@@ -313,7 +313,7 @@ TEST(T15, ErasureTraceReplaysIdenticallyWithRequestStates) {
   }
   EXPECT_EQ(a.state, b.state);
   int states = 0;
-  for (const char* st : {"POSTPONED", "CLEANUP_PENDING", "ACCESS_BLOCKED", "CANCELLED"}) {
+  for (const char* st : {"POSTPONED", "COMPLETED", "ACCESS_BLOCKED", "CANCELLED"}) {
     if (a.state.find(st) != std::string::npos) ++states;
   }
   EXPECT_GE(states, 3) << "the trace reaches several request states:\n" << a.state.substr(a.state.size() > 3000 ? a.state.size() - 3000 : 0);

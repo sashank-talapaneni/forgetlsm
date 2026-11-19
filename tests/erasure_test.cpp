@@ -97,7 +97,7 @@ void ExpectReadsErased(const Store& store, const std::string& ext, std::uint64_t
 
 // Where an authorized request rests after WaitForErasureIdle: since Prompt 9 the worker
 // runs steps 4-5 too, and CLEANUP_PENDING waits for the cleanup scheduler (Prompt 10).
-const RequestState kRest = RequestState::kCleanupPending;
+const RequestState kRest = RequestState::kCompleted;  // default config: prioritized cleanup (Prompt 10)
 
 // After the tombstone (step 5) the external ID no longer resolves: every read by external
 // ID is NOT_FOUND (spec section 3), never payload.
@@ -132,11 +132,12 @@ TEST(ErasureRequest, EligibleSubjectGoesThroughStepsOneToThree) {
   EXPECT_EQ(st.q.blocked_at, id.value() + 2) << "step 3: its own commit, same lock hold";
   EXPECT_EQ(st.q.key_removed_at, id.value() + 3) << "step 4";
   EXPECT_EQ(st.q.tombstoned_at, id.value() + 4) << "step 5";
-  EXPECT_EQ(st.q.updated_at, st.q.tombstoned_at);
+  EXPECT_EQ(st.q.completed_at, id.value() + 5) << "step 7 (prioritized cleanup, file check passed)";
+  EXPECT_EQ(st.q.updated_at, st.q.completed_at);
   EXPECT_EQ(st.q.deadline, kFixedRealTime + 5'000'000) << "real time at authorization + D_cleanup (D13)";
   EXPECT_TRUE(st.q.blockers.empty());
   EXPECT_EQ(st.q.recheck_day, kOpenValidEnd);
-  EXPECT_EQ(tx.last(), st.q.tombstoned_at) << "five commits (steps 1-5), five T";
+  EXPECT_EQ(tx.last(), st.q.completed_at) << "six commits (steps 1-5 and 7), six T";
   auto d = store->DumpAll().value();
   ASSERT_EQ(d.size(), 1u) << "S1's E and S entries are gone";
   EXPECT_EQ(d[0].external_id, "S2");

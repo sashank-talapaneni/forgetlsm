@@ -87,6 +87,7 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
   if (floor.value() != kNoTxTime) tx.raise_floor(floor.value());
   // Spec section 6 recovery, before any operation is accepted.
   s->er_ = std::make_unique<ErasureRuntime>();
+  s->cr_ = std::make_unique<CleanupRuntime>();
   Status rec = s->RecoverErasures();
   if (!rec.ok()) return rec;
   s->StartErasureThreads();

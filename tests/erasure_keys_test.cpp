@@ -39,7 +39,7 @@ const Day kMar31 = DayFromCivil(2027, 3, 31);
 const Day kJun1 = DayFromCivil(2027, 6, 1);
 const Day kJun30 = DayFromCivil(2027, 6, 30);
 const Day kJul1 = DayFromCivil(2027, 7, 1);
-const RequestState kRest = RequestState::kCleanupPending;  // until the cleanup scheduler (Prompt 10)
+
 
 struct Config {
   const char* name;
@@ -50,6 +50,9 @@ const Config kConfigs[] = {{"A", false, CleanupMode::kBackground},
                            {"B", true, CleanupMode::kBackground},
                            {"C", false, CleanupMode::kPrioritized},
                            {"D", true, CleanupMode::kPrioritized}};
+
+struct Env;
+RequestState RestOf(const Env& e);
 
 struct Env {
   explicit Env(bool encrypt = true, CleanupMode cleanup = CleanupMode::kPrioritized) : dir("ek") {
@@ -69,6 +72,12 @@ struct Env {
   TempDir dir;
   StoreOptions options;
 };
+
+// Where a request rests: COMPLETED with the scheduler (C, D); CLEANUP_PENDING in A and B
+// until the file-check poller (Prompt 12).
+RequestState RestOf(const Env& e) {
+  return e.options.cleanup == CleanupMode::kPrioritized ? RequestState::kCompleted : RequestState::kCleanupPending;
+}
 
 std::string ReadFile(const std::string& path) {
   std::ifstream f(path, std::ios::binary);
@@ -139,7 +148,7 @@ TEST(T5Keys, KeyFileStaysWhilePostponedAndGoesAfterAuthorization) {
   ASSERT_TRUE(store->advance_clock(clock, 1).ok());
   store->WaitForErasureIdle();
   const ErasureStatus st = StatusOf(*store, id);
-  EXPECT_EQ(st.q.state, kRest);
+  EXPECT_EQ(st.q.state, RestOf(env));
   EXPECT_EQ(DayOf(st.q.authorized_at), kJun30);
   EXPECT_FALSE(Exists(env.KeyPath(token))) << "key removed in step 4";
   EXPECT_GT(st.q.key_removed_at, st.q.blocked_at);
@@ -208,7 +217,7 @@ TEST(T21Keys, KeyFilePresentWhilePausedAcrossARestartAndRemovedAfterResume) {
   ASSERT_TRUE(store->resume_erasure(id).ok());
   store->WaitForErasureIdle();
   const ErasureStatus st = StatusOf(*store, id);
-  EXPECT_EQ(st.q.state, kRest) << st.ToString();
+  EXPECT_EQ(st.q.state, RestOf(env)) << st.ToString();
   EXPECT_FALSE(Exists(env.KeyPath(token))) << "resume ran step 4";
   ExpectNoData(*store, "S000001", rid, Code::kNotFound, "after the tombstone");
   EXPECT_EQ(store->status_by_token(token).value().kind, TokenStatus::Kind::kErased);
@@ -299,12 +308,13 @@ ChildResult RunChild(const Env& env, bool encrypt, const std::string& failpoint)
   return r;
 }
 
-TEST(T8, KillAtEveryStepBoundaryUpToStepFiveThenRecover) {
+TEST(T8, KillAtEveryStepBoundaryThenRecoverToCompleted) {
   const char* points[] = {
       "erasure.step1.before_write", "erasure.step1.after_write",   "erasure.step2.before_write",
       "erasure.step2.after_write",  "erasure.step3.before_write",  "erasure.step3.after_write",
       "erasure.step4.before_write", "erasure.step4.after_remove",  "erasure.step4.after_write",
-      "erasure.step5.before_write", "erasure.step5.after_write",
+      "erasure.step5.before_write", "erasure.step5.after_write",  "cleanup.job_start",
+      "cleanup.before_complete",
   };
   int runs = 0;
   for (bool encrypt : {false, true}) {
@@ -335,13 +345,18 @@ TEST(T8, KillAtEveryStepBoundaryUpToStepFiveThenRecover) {
       }
       store->WaitForErasureIdle();
       const ErasureStatus st = StatusOf(*store, id);
-      EXPECT_EQ(st.q.state, kRest) << st.ToString();
+      EXPECT_EQ(st.q.state, RestOf(env)) << st.ToString();
       for (TxTime t : {st.q.requested_at, st.q.authorized_at, st.q.blocked_at, st.q.key_removed_at, st.q.tombstoned_at}) {
         EXPECT_NE(t, kNoTxTime) << st.ToString();
       }
       EXPECT_LT(st.q.authorized_at, st.q.blocked_at);
       EXPECT_LT(st.q.blocked_at, st.q.key_removed_at);
       EXPECT_LT(st.q.key_removed_at, st.q.tombstoned_at);
+      EXPECT_LT(st.q.tombstoned_at, st.q.completed_at);
+      const std::string point = fp;
+      const bool past_step5 = point == "erasure.step5.after_write" || point.rfind("cleanup.", 0) == 0;
+      ASSERT_TRUE(store->last_file_check(id).has_value());
+      EXPECT_EQ(store->last_file_check(id)->external_id_checked, !past_step5) << "D22: lost after a restart past step 5";
       auto ts = store->status_by_token(st.q.token).value();
       EXPECT_EQ(ts.kind, TokenStatus::Kind::kErased);
       EXPECT_EQ(ts.versions_erased, 4u) << "CGPA 3 versions + note 1";
@@ -357,7 +372,7 @@ TEST(T8, KillAtEveryStepBoundaryUpToStepFiveThenRecover) {
       EXPECT_EQ(tx.last(), store->ScanMaxTxTime().value()) << "floor = last stored T after recovery";
     }
   }
-  std::printf("  T8 (steps 1-5): %d SIGKILL runs, every one recovered to CLEANUP_PENDING\n", runs);
+  std::printf("  T8 (steps 1-7): %d SIGKILL runs, every one recovered to COMPLETED\n", runs);
 }
 
 // ------------------------------------------------------------------ T9 ----
@@ -521,7 +536,7 @@ TEST(ConfigsAC, StepFourIsSkippedWithoutKeys) {
     auto id = store->request_erasure("S1").value();
     store->WaitForErasureIdle();
     const ErasureStatus st = StatusOf(*store, id);
-    EXPECT_EQ(st.q.state, kRest);
+    EXPECT_EQ(st.q.state, RestOf(env));
     EXPECT_NE(st.q.key_removed_at, kNoTxTime);
     EXPECT_FALSE(Exists(env.dir.sub("keys"))) << "no key store at all";
   }
@@ -539,7 +554,7 @@ TEST(T18, ReRegistrationAfterErasureGetsANewTokenAndKey) {
   const keys::Token old_token = store->TokenOf("S000001").value();
   auto id = store->request_erasure("S000001").value();
   store->WaitForErasureIdle();
-  ASSERT_EQ(StatusOf(*store, id).q.state, kRest);
+  ASSERT_EQ(StatusOf(*store, id).q.state, RestOf(env));
   auto rid = store->insert_record("S000001", kJul1, "CGPA=8.1", kJul1 + 30, 0);
   ASSERT_TRUE(rid.ok()) << rid.status().ToString();
   const keys::Token new_token = store->TokenOf("S000001").value();
@@ -587,7 +602,7 @@ TEST(Step5, TombstoneRemovesEveryRangeOfTheSubjectAndWritesTheMarker) {
       auto store = env.Open(clock, tx, false);
       id = store->request_erasure("S1").value();
       store->WaitForErasureIdle();
-      ASSERT_EQ(StatusOf(*store, id).q.state, kRest);
+      ASSERT_EQ(StatusOf(*store, id).q.state, RestOf(env));
       ASSERT_TRUE(store->Close().ok());
     }
     auto after = RawDump(env.db());

@@ -36,12 +36,14 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "engine/bitemporal.h"
 #include "engine/clock.h"
 #include "engine/db.h"
+#include "engine/filecheck.h"
 #include "engine/key_manager.h"
 #include "engine/keys.h"
 #include "engine/lock_manager.h"
@@ -90,6 +92,28 @@ struct StoreOptions {
   int recheck_poll_ms = 0;
   // Delay before an erasure step that failed with an error is retried (spec section 6: 1 s).
   int step_retry_ms = 1000;
+  // Cleanup scheduler (spec section 7, configurations C and D; ADR-14).
+  int cleanup_budget = 1;                  // B: worker threads = jobs running at once
+  bool coalesce = false;                   // coalescing flag (off by default)
+  std::int64_t coalesce_window_us = 5'000'000;           // deadlines within the next 5 s
+  std::uint64_t coalesce_max_bytes = 128ull << 20;       // merged span limit, 128 MiB
+  int cleanup_retry_ms = 1000;             // retry after a failed file check (step 7)
+  int cleanup_max_attempts = 10;           // then NEEDS_ATTENTION (still retried)
+};
+
+// Counters of the cleanup scheduler (tests T19/T20, fl_bench statistics).
+struct CleanupStats {
+  std::uint64_t jobs_started = 0;       // one per subject job (a merged group counts each job)
+  std::uint64_t groups_started = 0;     // one per flush + compaction run
+  std::uint64_t merged_groups = 0;      // runs that compacted two or more jobs as one span
+  std::uint64_t compact_range_calls = 0;
+  std::uint64_t checks_passed = 0;
+  std::uint64_t checks_failed = 0;
+  std::uint64_t deadline_missed = 0;
+  std::int64_t last_lateness_us = 0;    // pass time minus deadline of the last miss
+  int max_running = 0;                  // most groups running at once
+  std::vector<std::int64_t> start_order;  // request_ids in the order their jobs started
+  std::vector<std::vector<std::int64_t>> merged;  // request_ids of each merged group
 };
 
 // request_erasure's optional stop (ADR-1): kBlock halts the sequence after ACCESS_BLOCKED
@@ -175,6 +199,13 @@ class Store {
   void WaitForErasureIdle() const;
   // True after a FailpointThrow stopped the erasure worker (tests simulate a crash with it).
   bool ErasureWorkerCrashed() const;
+  // Cleanup scheduler (C, D). WaitForErasureIdle also waits until no cleanup job is
+  // queued, running or waiting for a retry (paused scheduler: until none is running).
+  CleanupStats cleanup_stats() const;
+  // Test hook: a paused scheduler queues jobs but starts none (T19, T20).
+  void SetCleanupPaused(bool paused);
+  // Last file-check result of a request's cleanup job, if one ran in this process.
+  std::optional<FileCheckResult> last_file_check(std::int64_t request_id) const;
 
 #ifdef FL_FAILPOINTS
   // TEST ONLY (compiled with FL_FAILPOINTS, never in Release builds): writes the subject's
@@ -293,6 +324,23 @@ class Store {
   void CollectDueLocked() const;
   void UpdateMinRecheckLocked() const;
   std::int64_t RealTimeUs() const;
+  // Cleanup scheduler (cleanup.cpp).
+  struct CleanupJob {
+    std::int64_t request_id = 0;
+    keys::Token token{};
+    std::optional<std::string> external_id;  // memory only (D22)
+    std::int64_t deadline = 0;               // real us (D13)
+    TxTime authorized_at = 0;
+  };
+  void EnqueueCleanup(CleanupJob job) const;
+  void StartCleanupThreads();
+  void StopCleanupThreads();
+  void CleanupLoop();
+  // Runs one group (one job, or a merged group): flush, compaction, file check per job.
+  // Returns the jobs whose check failed (to retry).
+  std::vector<CleanupJob> RunCleanupGroup(const std::vector<CleanupJob>& group, bool merged);
+  bool CompleteOrFail(const CleanupJob& job);
+  void WaitForCleanupIdle() const;
 
   const Clock* clock_ = nullptr;
   TxTimeSource* tx_ = nullptr;
@@ -321,6 +369,20 @@ class Store {
     std::thread worker, timer;
   };
   std::unique_ptr<ErasureRuntime> er_;
+  // Cleanup scheduler state; cr_->mu is a leaf lock like er_->mu.
+  struct CleanupRuntime {
+    std::mutex mu;
+    std::condition_variable work_cv, idle_cv;
+    // EDF order: (deadline, authorized_at, request_id) -> job (spec section 7).
+    std::map<std::tuple<std::int64_t, TxTime, std::int64_t>, CleanupJob> queue;
+    std::map<std::int64_t, std::pair<std::chrono::steady_clock::time_point, CleanupJob>> delayed;
+    std::map<std::int64_t, FileCheckResult> last_check;
+    int running = 0;
+    bool paused = false, stop = false;
+    CleanupStats stats;
+    std::vector<std::thread> workers;
+  };
+  std::unique_ptr<CleanupRuntime> cr_;
   mutable std::atomic<Day> min_recheck_day_{kOpenValidEnd};
 };
 
