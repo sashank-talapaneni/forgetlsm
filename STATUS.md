@@ -1,5 +1,5 @@
 # STATUS
-Phase: P3b DONE (Prompt 7: request persistence, erasure steps 1-3, postponement/recheck, cancel, --stop-after/resume, T16, T21 parts without keys). Gate: make test 210/210, make tsan 64 tests clean, fresh-clone ci.sh (see below). Next: Prompt 8 (P4a Key Manager). Wait for the user before starting it.
+Phase: P3b DONE (Prompt 7: request persistence, erasure steps 1-3, postponement/recheck, cancel, --stop-after/resume, T16, T21 parts without keys). Gate: make test 210/210, make tsan 64 tests clean, fresh-clone ci.sh PASS on 81def08 (210/210). Next: Prompt 8 (P4a Key Manager). Wait for the user before starting it.
 Standing working rules are in CLAUDE.md "Working rules" (no stopping for ambiguities: ADR + continue; short reports).
 
 ## How Prompt 7 ended (2026-11-19)
