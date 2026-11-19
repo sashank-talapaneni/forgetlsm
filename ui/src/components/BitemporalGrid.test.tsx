@@ -78,3 +78,30 @@ describe('BitemporalGrid', () => {
     expect(labels).toContain('01-01 +1 µs');
   });
 });
+
+import { fitLabel, spaced } from './BitemporalGrid';
+
+describe('long labels and crowded ticks', () => {
+  it('truncates a label to the rectangle width with an ellipsis, or drops it when there is no room', () => {
+    expect(fitLabel('#1 · 9.2', 300)).toBe('#1 · 9.2');
+    const long = '#1 · meet the programme advisor about the thesis plan';
+    const fit = fitLabel(long, 190)!;
+    expect(fit.length).toBe(20);
+    expect(fit.endsWith('…')).toBe(true);
+    expect(fitLabel(long, 30)).toBeNull();
+  });
+
+  it('keeps a minimum gap between tick labels and stops before the open label', () => {
+    expect(spaced([0, 50, 120, 130, 300], 96, 400)).toEqual([true, false, true, false, true]);
+    expect(spaced([0, 500], 96, 400)).toEqual([true, false]);
+  });
+
+  it('draws a long payload label truncated, with the full text in the tooltip', () => {
+    const t = D('2027-01-01');
+    const note = { ...v('9', '2027-01-01', '2027-01-20', t, null, 0), payload: JSON.stringify({ text: 'meet the programme advisor about the thesis plan and the internship' }) };
+    const { container } = render(<BitemporalGrid versions={[note]} label="note" />);
+    const label = container.querySelector('.vlabel')!.textContent!;
+    expect(label.endsWith('…')).toBe(true);
+    expect(container.querySelector('g.ver title')!.textContent).toContain('valid [2027-01-01, 2027-01-20)');
+  });
+});

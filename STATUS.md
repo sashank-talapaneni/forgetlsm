@@ -1,10 +1,17 @@
 # STATUS
-Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge) and P8b (console foundation + Timeline, Prompt 17) done. Next: Prompt 18.
+Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge) and P8b (console foundation + Timeline, Prompt 17; design pass, Prompt 17b) done. Next: Prompt 18.
 Standing working rules are in CLAUDE.md "Working rules".
 
 ## CORE FREEZE (2026-11-20, commit 9197817)
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
+
+## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
+- Design system ui/src/design/ (tokens, base components, theme); dark strata default, light toggle; lucide-react icons; fonts bundled (no external URLs in ui/dist).
+- Engine terminal drawer (pinned, open by default, collapsible) doubles as the status bar; Overview screen (default route); Timeline tabs + "All records" wall, parallel as-of reads, truncation with tooltips, axis tooltip, motion with reduced-motion support, toasts, skeletons, empty states.
+- Tests: Vitest 51 (25 original unchanged). Screenshots: docs/screens/1440-*.png, 1280-*.png; focus audit docs/screens/focus-audit.txt (0 without a ring).
+- Not available: a subject count (no endpoint); the Overview says "not reported".
+- Try by hand: as for Prompt 17, then open http://localhost:5173 (Overview) and use the theme toggle and the terminal chevron.
 
 ## Prompt 17 (P8b, 2026-11-20): console foundation + Timeline (ADR-25)
 - ui/ (React 18, TypeScript, Vite; packages only in ui/): app shell (header, left navigation, status bar with simulated day and connection), Timeline screen (bitemporal grid per record, superseded versions hatched, half-open edges, as-of read through GET /api/query with engine-chosen highlight, red panel for ERASED / erased NOT_FOUND, amber banner for POSTPONED), placeholders for Records, Erasure, Audit chain, Results, Demo.

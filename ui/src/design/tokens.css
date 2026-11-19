@@ -1,0 +1,148 @@
+/* ForgetLSM design tokens (ADR-26). Every colour, size, radius, shadow and duration in the
+   console comes from here. Two themes: "strata" dark (default, CLAUDE.md "UI") and light.
+   Colour roles: teal = valid/current, amber = hold/postponed, red = erased/tampered,
+   blue = focus and interactive accents only. Text pairs meet WCAG AA (most AAA). */
+
+:root {
+  /* type scale (laptop demo, about 1440x900): dense but readable */
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 15px;   /* body */
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --text-3xl: 34px;
+  --leading: 1.5;
+  --leading-tight: 1.2;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+
+  /* spacing scale (4 px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* motion: 150-300 ms, one easing family */
+  --dur-fast: 150ms;
+  --dur-med: 220ms;
+  --dur-slow: 300ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.2, 1);
+
+  /* layout */
+  --nav-width: 236px;
+  --terminal-height: 148px;
+  --bar-height: 40px;
+}
+
+/* ---------- strata (dark, default) ---------- */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0a131b;
+  --bg-layer-1: rgba(52, 195, 179, 0.035);
+  --bg-layer-2: rgba(124, 196, 255, 0.03);
+  --surface: #0f1b25;
+  --surface-2: #14232f;
+  --surface-3: #1a2c3a;
+  --surface-raised: #13212c;
+  --line: #233848;
+  --line-strong: #345064;
+  --text: #e8eff4;
+  --text-2: #b3c3cf;
+  --text-3: #8a9eac;
+
+  --teal: #34c3b3;
+  --teal-strong: #5fe0d0;
+  --teal-fill: rgba(52, 195, 179, 0.16);
+  --teal-fill-strong: rgba(52, 195, 179, 0.38);
+  --teal-ink: #062a26;
+  --amber: #f0a53a;
+  --amber-fill: rgba(240, 165, 58, 0.14);
+  --amber-text: #f5bd6b;
+  --red: #f0685d;
+  --red-fill: rgba(240, 104, 93, 0.14);
+  --red-text: #ff8f86;
+  --gray-ver: #7d93a3;
+  --gray-fill: rgba(125, 147, 163, 0.14);
+  --hatch-line: rgba(125, 147, 163, 0.32);
+  --accent: #7cc4ff;
+  --focus: #7cc4ff;
+
+  --terminal-bg: #060d13;
+  --terminal-text: #d6e3ec;
+  --terminal-dim: #7f95a5;
+  --terminal-prompt: #34c3b3;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
+  --glow-teal: 0 0 0 1px rgba(52, 195, 179, 0.35), 0 0 24px rgba(52, 195, 179, 0.18);
+}
+
+/* ---------- light ---------- */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #eef2f5;
+  --bg-layer-1: rgba(10, 107, 99, 0.04);
+  --bg-layer-2: rgba(31, 79, 209, 0.03);
+  --surface: #ffffff;
+  --surface-2: #f5f8fa;
+  --surface-3: #e9eef2;
+  --surface-raised: #ffffff;
+  --line: #d6dfe6;
+  --line-strong: #b4c2cd;
+  --text: #0b1620;
+  --text-2: #33434f;
+  --text-3: #55656f;
+
+  --teal: #0a7a70;
+  --teal-strong: #065c55;
+  --teal-fill: rgba(10, 122, 112, 0.12);
+  --teal-fill-strong: rgba(10, 122, 112, 0.3);
+  --teal-ink: #ffffff;
+  --amber: #b86a00;
+  --amber-fill: rgba(232, 150, 30, 0.16);
+  --amber-text: #7a4300;
+  --red: #c42b2f;
+  --red-fill: rgba(196, 43, 47, 0.1);
+  --red-text: #9e1b1f;
+  --gray-ver: #63727d;
+  --gray-fill: rgba(99, 114, 125, 0.1);
+  --hatch-line: rgba(99, 114, 125, 0.28);
+  --accent: #1f4fd1;
+  --focus: #1f4fd1;
+
+  --terminal-bg: #0d1820;
+  --terminal-text: #dce6ec;
+  --terminal-dim: #8ea2b0;
+  --terminal-prompt: #4fd1c1;
+
+  --shadow-sm: 0 1px 2px rgba(15, 30, 45, 0.08);
+  --shadow-md: 0 4px 14px rgba(15, 30, 45, 0.08), 0 1px 3px rgba(15, 30, 45, 0.06);
+  --shadow-lg: 0 18px 40px rgba(15, 30, 45, 0.16);
+  --glow-teal: 0 0 0 1px rgba(10, 122, 112, 0.35), 0 0 20px rgba(10, 122, 112, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-med: 0ms;
+    --dur-slow: 0ms;
+  }
+}

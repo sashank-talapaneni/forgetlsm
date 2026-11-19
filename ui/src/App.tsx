@@ -1,42 +1,84 @@
-import { useEffect, useState } from 'react';
-import { useEngine, type Connection } from './lib/useEngine';
+import { useEffect, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Database,
+  Eraser,
+  GanttChart,
+  LayoutDashboard,
+  Link2,
+  Moon,
+  Presentation,
+  Sun,
+  type LucideIcon,
+} from 'lucide-react';
+import { useEngine } from './lib/useEngine';
+import { useTheme } from './design/theme';
+import { Overview } from './screens/Overview';
 import { Timeline } from './screens/Timeline';
 import { Placeholder } from './screens/Placeholder';
+import { Terminal } from './components/Terminal';
+import { ToastProvider, useToast } from './components/Toasts';
 
-export const ROUTES = [
-  { id: 'timeline', label: 'Timeline' },
-  { id: 'records', label: 'Records' },
-  { id: 'erasure', label: 'Erasure' },
-  { id: 'audit', label: 'Audit chain' },
-  { id: 'results', label: 'Results' },
-  { id: 'demo', label: 'Demo' },
-] as const;
-type Route = (typeof ROUTES)[number]['id'];
+export const ROUTES: { id: string; label: string; icon: LucideIcon }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'timeline', label: 'Timeline', icon: GanttChart },
+  { id: 'records', label: 'Records', icon: Database },
+  { id: 'erasure', label: 'Erasure', icon: Eraser },
+  { id: 'audit', label: 'Audit chain', icon: Link2 },
+  { id: 'results', label: 'Results', icon: BarChart3 },
+  { id: 'demo', label: 'Demo', icon: Presentation },
+];
 
-function routeFromHash(): Route {
+function routeFromHash(): string {
   const h = window.location.hash.replace(/^#\/?/, '');
-  return (ROUTES.find((r) => r.id === h)?.id ?? 'timeline') as Route;
+  return ROUTES.find((r) => r.id === h)?.id ?? 'overview';
 }
 
-const CONNECTION_TEXT: Record<Connection, string> = {
-  connecting: 'Connecting to the bridge…',
-  connected: 'Connected to the engine',
-  disconnected: 'Disconnected: retrying every 2 s',
-};
-
 export function App() {
-  const [route, setRoute] = useState<Route>(routeFromHash);
+  return (
+    <ToastProvider>
+      <Shell />
+    </ToastProvider>
+  );
+}
+
+function Shell() {
+  const [route, setRoute] = useState(routeFromHash);
+  const [theme, toggleTheme] = useTheme();
   const engine = useEngine();
+  const toast = useToast();
+  const main = useRef<HTMLElement>(null);
+  const lastConnection = useRef(engine.connection);
+
   useEffect(() => {
-    const on = () => setRoute(routeFromHash());
+    const on = () => {
+      setRoute(routeFromHash());
+      main.current?.scrollTo({ top: 0 });
+    };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
+
+  // Tell the presenter when the bridge goes away and comes back.
+  useEffect(() => {
+    const prev = lastConnection.current;
+    lastConnection.current = engine.connection;
+    if (prev === 'connected' && engine.connection === 'disconnected') {
+      toast.show('error', 'Lost the bridge', 'Retrying every 2 seconds. Is the bridge running on port 8765?');
+    } else if (prev === 'disconnected' && engine.connection === 'connected') {
+      toast.show('success', 'Reconnected to the engine');
+    }
+  }, [engine.connection, toast]);
+
   const s = engine.state;
+  const current = ROUTES.find((r) => r.id === route)!;
 
   return (
     <div className="shell">
-      <header className="topbar">
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
+      <aside className="sidenav">
         <div className="brand">
           <span className="logo" aria-hidden="true">
             <i />
@@ -45,84 +87,110 @@ export function App() {
           </span>
           <div>
             <b>ForgetLSM</b>
-            <span>Erasure-aware bitemporal store</span>
+            <span>Erasure-aware storage</span>
           </div>
         </div>
-        {s && (
-          <span className="chip">
-            Configuration {s.engine.config}: encryption {s.engine.encrypt}, {s.engine.cleanup} cleanup
-          </span>
-        )}
-      </header>
+        <nav aria-label="Screens">
+          <ul>
+            {ROUTES.map(({ id, label, icon: Icon }) => (
+              <li key={id}>
+                <a href={`#/${id}`} aria-current={route === id ? 'page' : undefined}>
+                  <Icon aria-hidden="true" />
+                  <span>{label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="sidenav-foot">
+          {s && (
+            <div className="config-card" title="Engine configuration">
+              <span className="config-letter">{s.engine.config}</span>
+              <span>
+                Encryption {s.engine.encrypt}
+                <br />
+                {s.engine.cleanup} cleanup
+              </span>
+            </div>
+          )}
+          <button
+            className="btn ghost theme-toggle"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'}
+          >
+            {theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+            {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          </button>
+        </div>
+      </aside>
 
-      <nav className="sidenav" aria-label="Screens">
-        <ul>
-          {ROUTES.map((r) => (
-            <li key={r.id}>
-              <a href={`#/${r.id}`} aria-current={route === r.id ? 'page' : undefined}>
-                {r.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
-
-      <main className="content" id="main">
-        {route === 'timeline' && <Timeline engine={s} revision={engine.revision} />}
-        {route === 'records' && (
-          <Placeholder
-            title="Records"
-            what="Validated forms to insert a record, correct it, place or release a hold and set retention. Each action shows the CLI command and its exact output."
-            prompt="Prompt 18"
-          />
-        )}
-        {route === 'erasure' && (
-          <Placeholder
-            title="Erasure"
-            what="Request an erasure and follow its seven steps with timestamps, postponement reasons, the key and the file-check hits."
-            prompt="Prompt 18"
-          />
-        )}
-        {route === 'audit' && (
-          <Placeholder
-            title="Audit chain"
-            what="The hash-chained audit log: verify it link by link and see where a tampered entry breaks the chain."
-            prompt="Prompt 18"
-          />
-        )}
-        {route === 'results' && (
-          <Placeholder
-            title="Results"
-            what="Plots of the measured benchmark runs (experiments E1 to E6)."
-            prompt="the experiments phase (P9)"
-          />
-        )}
-        {route === 'demo' && (
-          <Placeholder
-            title="Demo"
-            what="Presenter mode: the ten demo steps, one click each, with the real CLI command and output."
-            prompt="Prompt 18"
-          />
-        )}
+      <main className="content" id="main" ref={main} tabIndex={-1} aria-label={current.label}>
+        <div className="screen-enter" key={route}>
+          {route === 'overview' && <Overview engine={s} connection={engine.connection} />}
+          {route === 'timeline' && <Timeline engine={s} revision={engine.revision} ready={engine.connection !== 'connecting'} />}
+          {route === 'records' && (
+            <Placeholder
+              title="Records"
+              icon={Database}
+              when="Prompt 18"
+              what="Create and change records with validated forms"
+              will={[
+                'Insert a record, correct it from a valid day onward',
+                'Place and release SUBJECT or RECORD holds, set retention',
+                'Errors next to each field; the CLI command and its output after every action',
+              ]}
+            />
+          )}
+          {route === 'erasure' && (
+            <Placeholder
+              title="Erasure"
+              icon={Eraser}
+              when="Prompt 18"
+              what="Follow an erasure through its seven steps"
+              will={[
+                'Request an erasure, see postponement reasons and the recheck day',
+                'Timestamps per step, the subject key disappearing, file-check hits',
+                'Cancel a postponed request',
+              ]}
+            />
+          )}
+          {route === 'audit' && (
+            <Placeholder
+              title="Audit chain"
+              icon={Link2}
+              when="Prompt 18"
+              what="Verify the hash-chained audit log link by link"
+              will={['Each event with its hash and the previous hash', 'Verify lights the chain; a tampered link breaks red']}
+            />
+          )}
+          {route === 'results' && (
+            <Placeholder
+              title="Results"
+              icon={BarChart3}
+              when="P9 experiments"
+              what="Plots of the measured benchmark runs"
+              will={['Experiments E1 to E6 across configurations A to D', 'Only measured runs; sample data is labelled']}
+            />
+          )}
+          {route === 'demo' && (
+            <Placeholder
+              title="Demo"
+              icon={Presentation}
+              when="Prompt 18"
+              what="Presenter mode: the ten demo steps, one click each"
+              will={['The real CLI command and output for every step', 'Next, Restart, Exit; ArrowRight and Escape']}
+            />
+          )}
+        </div>
       </main>
 
-      <footer className="statusbar" role="status" aria-live="polite">
-        <span className={'dot ' + engine.connection} aria-hidden="true" />
-        <span>{CONNECTION_TEXT[engine.connection]}</span>
-        <span className="sep" aria-hidden="true">|</span>
-        <span>
-          Simulated day <b className="mono">{s?.today ?? '…'}</b>
-        </span>
-        {s && (
-          <>
-            <span className="sep" aria-hidden="true">|</span>
-            <span>
-              Demo step {s.demo.done} of 10
-            </span>
-          </>
-        )}
-        {engine.error && <span className="status-error">{engine.error}</span>}
-      </footer>
+      <Terminal
+        entries={engine.terminal}
+        onClear={engine.clearTerminal}
+        connection={engine.connection}
+        today={s?.today ?? null}
+        demoDone={s ? s.demo.done : null}
+      />
     </div>
   );
 }

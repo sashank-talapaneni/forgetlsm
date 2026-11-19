@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { AlertTriangle, History, X } from 'lucide-react';
 import { checkDate } from '../lib/dates';
 
 export interface AsOf {
@@ -59,8 +60,8 @@ export function AsOfControl({ initial, busy, serverErrors = {}, onSubmit, onClea
         <input
           id={`asof-${f}`}
           name={f}
-          className="mono"
           inputMode="numeric"
+          spellCheck={false}
           placeholder="YYYY-MM-DD"
           autoComplete="off"
           value={q[f]}
@@ -74,6 +75,7 @@ export function AsOfControl({ initial, busy, serverErrors = {}, onSubmit, onClea
         </span>
         {err && (
           <span id={`asof-${f}-err`} className="error" role="alert">
+            <AlertTriangle aria-hidden="true" />
             {err}
           </span>
         )}
@@ -86,12 +88,13 @@ export function AsOfControl({ initial, busy, serverErrors = {}, onSubmit, onClea
       {field('v', 'Valid day (v)', 'when it was true')}
       {field('k', 'Transaction day (k)', 'known at the start of this day')}
       <div className="asof-actions">
-        <button type="submit" className="primary" disabled={busy}>
+        <button type="submit" className="btn primary" disabled={busy} aria-busy={busy || undefined}>
+          <History aria-hidden="true" className={busy ? 'spin' : undefined} />
           {busy ? 'Reading…' : 'Read as of'}
         </button>
         {onClear && (
-          <button type="button" onClick={onClear}>
-            Clear
+          <button type="button" className="btn ghost" onClick={onClear}>
+            <X aria-hidden="true" /> Clear
           </button>
         )}
       </div>

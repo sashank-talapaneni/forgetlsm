@@ -1,4 +1,4 @@
-# Console UI: how to run it (P8, ADR-24, ADR-25)
+# Console UI: how to run it (P8, ADR-24, ADR-25, ADR-26)
 
 The console is a presentation front end. All data comes from the engine through the
 bridge (`bridge/`), which drives one `forgetlsm session`. The UI never reads RocksDB, key
@@ -37,10 +37,10 @@ the bridge is stopped.
 
 | Command | What it does |
 |---|---|
-| `make ui-test` | Vitest: as-of input validation, interval geometry, grid drawing |
+| `make ui-test` | Vitest (51): as-of validation, geometry, grid drawing, label fitting, parallel reads, command classification, request summary, theme, terminal |
 | `make ui-build` | TypeScript check and production build (ui/dist) |
 | `make test` | includes ctest `ui` (tests + build) and `bridge`; both skip when their packages are not installed |
-| `make ui-screens` | starts the bridge and `vite preview`, drives the demo, saves PNGs to docs/screens/ at 1280x720 |
+| `make ui-screens` | starts the bridge and `vite preview`, drives the demo, saves PNGs to docs/screens/ at 1440x900 and 1280x720, and the keyboard focus audit docs/screens/focus-audit.txt |
 
 Headless Chromium for the screenshots is installed into `ui/.browsers` (gitignored).
 
@@ -48,10 +48,14 @@ Headless Chromium for the screenshots is installed into `ui/.browsers` (gitignor
 
 | Screen | File | State |
 |---|---|---|
-| App shell: header, navigation, status bar (simulated day, connection) | ui/src/App.tsx | built |
-| Timeline | ui/src/screens/Timeline.tsx, components/BitemporalGrid.tsx, components/AsOfControl.tsx | built |
+| App shell: side navigation, config card, theme toggle, engine terminal drawer (status: connection, simulated day, demo step) | ui/src/App.tsx, components/Terminal.tsx, components/Toasts.tsx | built |
+| Overview (default): simulated day, configuration, erasure counts, recent requests, audit count, demo progress | ui/src/screens/Overview.tsx | built |
+| Timeline: tabs per record and an "All records" wall, as-of reads, version table | ui/src/screens/Timeline.tsx, components/BitemporalGrid.tsx, components/AsOfControl.tsx | built |
 | Records | ui/src/screens/Placeholder.tsx | placeholder (Prompt 18) |
 | Erasure, Audit chain, Demo | ui/src/screens/Placeholder.tsx | placeholder (Prompt 18) |
 | Results | ui/src/screens/Placeholder.tsx | placeholder (P9) |
 
-Screenshots: docs/screens/timeline-*.png and placeholder-*.png.
+Design system: ui/src/design/ (tokens.css, base.css, theme.ts). Dark "strata" by default; the
+light theme is a toggle at the bottom of the sidebar.
+
+Screenshots: docs/screens/1440-*.png (main) and 1280-*.png (small window).

@@ -1,0 +1,101 @@
+Keyboard focus audit (Tab through each screen, 1440x900): 0 element(s) without a visible focus ring
+
+## overview
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   a Open the record timeline
+ok   a Demo steps
+ok   button About the audit count
+ok   button Why the subject count is missing
+ok   button Engine terminal0
+ok   div Engine commands and output
+ok   a Skip to content
+## timeline
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   input ext
+ok   button Show
+ok   input v
+ok   input k
+ok   button Read as of
+ok   button cgpa3
+ok   button advisory_note1
+ok   button All records
+ok   button About the transaction axis
+ok   button Engine terminal6
+ok   button Clear the terminal
+ok   div Engine commands and output
+ok   button Copy command: forgetlsm describe S000001
+ok   button Copy command: forgetlsm read --mode history --ext S000001 --
+## records
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   button Engine terminal0
+ok   div Engine commands and output
+ok   a Skip to content
+## erasure
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   button Engine terminal0
+ok   div Engine commands and output
+ok   a Skip to content
+## audit
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   button Engine terminal0
+ok   div Engine commands and output
+ok   a Skip to content
+## results
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   button Engine terminal0
+ok   div Engine commands and output
+ok   a Skip to content
+## demo
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   button Engine terminal0
+ok   div Engine commands and output
+ok   a Skip to content

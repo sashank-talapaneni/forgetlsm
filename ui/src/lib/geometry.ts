@@ -56,6 +56,8 @@ function dayOf(s: string): number {
   return d;
 }
 
+const snap = (v: number) => Math.round(v * 8) / 8;
+
 export function layoutVersions(versions: Version[], opts: LayoutOptions = {}): Layout {
   const box = opts.box ?? DEFAULT_BOX;
   const sorted = [...versions].sort(
@@ -72,7 +74,10 @@ export function layoutVersions(versions: Version[], opts: LayoutOptions = {}): L
   const pad = Math.max(7, Math.round(span * 0.08));
   const domain: [number, number] = [lo - pad, hi + pad * 2];
   hi = domain[1];
-  const x = scaleLinear().domain(domain).range([box.left, box.right]);
+  const xs = scaleLinear().domain(domain).range([box.left, box.right]);
+  // Coordinates snap to 1/8 unit: binary fractions add exactly, so a closed end and the
+  // next start stay equal after x + width, and edges render crisp.
+  const x = (d: number) => snap(xs(d));
 
   // Transaction axis: band index per distinct commit time.
   const commits = Array.from(
@@ -88,7 +93,7 @@ export function layoutVersions(versions: Version[], opts: LayoutOptions = {}): L
     return t === commits[n - 1] ? n - 1 : n - 0.5; // after the last commit: the open band
   };
   const yPos = scaleLinear().domain([-0.75, n]).range([box.bottom, box.top]);
-  const y = (t: number) => yPos(pos(t));
+  const y = (t: number) => snap(yPos(pos(t)));
 
   const rects: VersionRect[] = sorted.map((v, i) => ({
     version: v,
@@ -103,5 +108,5 @@ export function layoutVersions(versions: Version[], opts: LayoutOptions = {}): L
   }));
 
   const validTicks = Array.from(new Set([...starts, ...ends])).sort((a, b) => a - b);
-  return { rects, box, validDomain: domain, x: (d) => x(d), y, validTicks, txTicks: commits };
+  return { rects, box, validDomain: domain, x, y, validTicks, txTicks: commits };
 }
