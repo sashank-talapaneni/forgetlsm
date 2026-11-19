@@ -100,6 +100,9 @@ struct StoreOptions {
   std::uint64_t coalesce_max_bytes = 128ull << 20;       // merged span limit, 128 MiB
   int cleanup_retry_ms = 1000;             // retry after a failed file check (step 7)
   int cleanup_max_attempts = 10;           // then NEEDS_ATTENTION (still retried)
+  // Background cleanup (A, B): file-check poll interval in real time; 0 = off (default;
+  // tests call PollFileChecks), serve and fl_bench set 1000 (spec: once per second).
+  int filecheck_poll_ms = 0;
   // Audit log directory (spec section 8, ADR-15): <log_dir>/log and <log_dir>/checkpoint.
   // Must be outside the database directory. Empty = no audit log (unit tests only; the
   // CLI and fl_bench always pass --log).
@@ -207,6 +210,12 @@ class Store {
   // Cleanup scheduler (C, D). WaitForErasureIdle also waits until no cleanup job is
   // queued, running or waiting for a retry (paused scheduler: until none is running).
   CleanupStats cleanup_stats() const;
+  // inspect_files (spec section 3): the file check of section 7 for a token, no state
+  // change. Uses the external ID if this process still knows it (D22).
+  FileCheckResult inspect_files(const keys::Token& token) const;
+  // Background cleanup (A, B): one poll round now, the same as one tick of the poller.
+  // Returns the number of requests that reached COMPLETED.
+  int PollFileChecks();
   // Test hook: a paused scheduler queues jobs but starts none (T19, T20).
   void SetCleanupPaused(bool paused);
   // verify_log (spec section 8): NOT_FOUND if the store has no audit log.
@@ -354,7 +363,8 @@ class Store {
   // Runs one group (one job, or a merged group): flush, compaction, file check per job.
   // Returns the jobs whose check failed (to retry).
   std::vector<CleanupJob> RunCleanupGroup(const std::vector<CleanupJob>& group, bool merged);
-  bool CompleteOrFail(const CleanupJob& job);
+  bool CompleteOrFail(const CleanupJob& job, bool count_failure = true);
+  void PollerLoop();
   void WaitForCleanupIdle() const;
 
   const Clock* clock_ = nullptr;
@@ -394,6 +404,8 @@ class Store {
     std::map<std::tuple<std::int64_t, TxTime, std::int64_t>, CleanupJob> queue;
     std::map<std::int64_t, std::pair<std::chrono::steady_clock::time_point, CleanupJob>> delayed;
     std::map<std::int64_t, FileCheckResult> last_check;
+    std::set<std::int64_t> poll_started;  // A/B: CLEANUP_STARTED written
+    std::mutex poll_mu;                   // one poll round at a time
     int running = 0;
     bool paused = false, stop = false;
     CleanupStats stats;

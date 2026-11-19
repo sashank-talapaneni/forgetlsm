@@ -44,6 +44,7 @@ const char* TraceOpName(TraceOpKind k) {
     case TraceOpKind::kErasureStatus: return "erasure_status";
     case TraceOpKind::kStatusByToken: return "status_by_token";
     case TraceOpKind::kVerifyLog: return "verify_log";
+    case TraceOpKind::kInspectFiles: return "inspect_files";
   }
   return "?";
 }
@@ -84,13 +85,13 @@ const std::map<std::string, TraceOpKind>& Implemented() {
       {"release_hold", TraceOpKind::kReleaseHold},   {"request_erasure", TraceOpKind::kRequestErasure},
       {"resume_erasure", TraceOpKind::kResumeErasure}, {"cancel_erasure", TraceOpKind::kCancelErasure},
       {"erasure_status", TraceOpKind::kErasureStatus}, {"status_by_token", TraceOpKind::kStatusByToken},
-      {"verify_log", TraceOpKind::kVerifyLog}};
+      {"verify_log", TraceOpKind::kVerifyLog},       {"inspect_files", TraceOpKind::kInspectFiles}};
   return m;
 }
 
 // Operations of docs/trace-schema.md that later phases implement.
 const std::set<std::string>& Later() {
-  static const std::set<std::string> s = {"inspect_files"};
+  static const std::set<std::string> s = {};
   return s;
 }
 
@@ -114,6 +115,7 @@ const ArgSpec& Spec(TraceOpKind k) {
       {TraceOpKind::kErasureStatus, {{"request_ref"}, {}}},
       {TraceOpKind::kStatusByToken, {{"subject_ref"}, {}}},
       {TraceOpKind::kVerifyLog, {{}, {}}},
+      {TraceOpKind::kInspectFiles, {{"subject_ref"}, {}}},
   };
   return m.at(k);
 }
@@ -502,6 +504,13 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
         }
         break;
       }
+      case TraceOpKind::kInspectFiles:
+        if (!token_known[op.subject_ref]) {
+          st = Status::NotFound("subject_ref names an insert that did not create a subject");
+        } else {
+          out = "; " + store_.inspect_files(tokens[op.subject_ref]).ToString();
+        }
+        break;
       case TraceOpKind::kVerifyLog: {
         auto x = store_.verify_log();
         st = x.status();

@@ -17,6 +17,7 @@ add_executable(forgetlsm_tests
   cleanup_test.cpp
   erasure_keys_test.cpp
   erasure_test.cpp
+  filecheck_test.cpp
   differential_test.cpp
   failpoint_test.cpp
   keys_test.cpp

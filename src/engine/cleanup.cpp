@@ -47,7 +47,7 @@ bool SkipCompaction(std::int64_t request_id) {
 }  // namespace
 
 void Store::EnqueueCleanup(CleanupJob job) const {
-  if (options_.cleanup != CleanupMode::kPrioritized) return;  // A, B: poller (Prompt 12)
+  // C, D: the scheduler takes it; A, B: the poller checks it (no flush, no compaction).
   std::lock_guard<std::mutex> g(cr_->mu);
   cr_->delayed.erase(job.request_id);
   for (auto it = cr_->queue.begin(); it != cr_->queue.end(); ++it) {
@@ -61,7 +61,10 @@ void Store::EnqueueCleanup(CleanupJob job) const {
 }
 
 void Store::StartCleanupThreads() {
-  if (options_.cleanup != CleanupMode::kPrioritized) return;
+  if (options_.cleanup != CleanupMode::kPrioritized) {
+    if (options_.filecheck_poll_ms > 0) cr_->workers.emplace_back([this] { PollerLoop(); });
+    return;
+  }
   const int b = std::max(1, options_.cleanup_budget);
   for (int i = 0; i < b; ++i) cr_->workers.emplace_back([this] { CleanupLoop(); });
 }
@@ -273,7 +276,66 @@ std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJ
 
 // Step 7: file check; COMPLETED on pass, attempt + 1 on failure. Returns true when done
 // (passed, or the request is no longer CLEANUP_PENDING).
-bool Store::CompleteOrFail(const CleanupJob& job) {
+FileCheckResult Store::inspect_files(const keys::Token& token) const {
+  NoteOperation();
+  // The external ID of this token's request, if this process read it at step 5 (D22).
+  std::map<std::int64_t, std::string> known;
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    known = er_->external_ids;
+  }
+  std::optional<std::string> ext;
+  for (const auto& [id, e] : known) {
+    auto q = ReadRequest(id);
+    if (q.ok() && q.value().token == token) ext = e;
+  }
+  return RunFileCheck(*db_, token, ext);
+}
+
+int Store::PollFileChecks() {
+  if (options_.cleanup == CleanupMode::kPrioritized) return 0;
+  std::lock_guard<std::mutex> round(cr_->poll_mu);
+  std::vector<CleanupJob> jobs;
+  {
+    std::lock_guard<std::mutex> g(cr_->mu);
+    for (const auto& [key, job] : cr_->queue) jobs.push_back(job);
+  }
+  int completed = 0;
+  for (const CleanupJob& j : jobs) {
+    bool first = false;
+    {
+      std::lock_guard<std::mutex> g(cr_->mu);
+      first = cr_->poll_started.insert(j.request_id).second;
+      if (first) {
+        ++cr_->stats.jobs_started;
+        cr_->stats.start_order.push_back(j.request_id);
+      }
+    }
+    if (first) Emit(EventType::kCleanupStarted, j.request_id, j.token, {{"attempt", JInt(0)}});
+    // A failed poll is not an attempt: no Q write (it would put the token back in the WAL
+    // every second), no event (ADR-16 item 1).
+    if (CompleteOrFail(j, false)) {
+      ++completed;
+      std::lock_guard<std::mutex> g(cr_->mu);
+      cr_->queue.erase(std::make_tuple(j.deadline, j.authorized_at, j.request_id));
+      cr_->poll_started.erase(j.request_id);
+    }
+  }
+  return completed;
+}
+
+void Store::PollerLoop() {
+  std::unique_lock<std::mutex> g(cr_->mu);
+  while (!cr_->stop) {
+    cr_->work_cv.wait_for(g, std::chrono::milliseconds(options_.filecheck_poll_ms));
+    if (cr_->stop) break;
+    g.unlock();
+    (void)PollFileChecks();
+    g.lock();
+  }
+}
+
+bool Store::CompleteOrFail(const CleanupJob& job, bool count_failure) {
   const FileCheckResult fc = RunFileCheck(*db_, job.token, job.external_id);
   {
     std::lock_guard<std::mutex> g(cr_->mu);
@@ -308,7 +370,8 @@ bool Store::CompleteOrFail(const CleanupJob& job) {
           {"hits", JInt(static_cast<std::int64_t>(fc.hits))}});
     return true;
   }
-  // CLEANUP_CHECK_FAILED (Prompt 11 logs it): attempt + 1, NEEDS_ATTENTION after the limit.
+  if (!count_failure) return false;
+  // CLEANUP_CHECK_FAILED: attempt + 1, NEEDS_ATTENTION after the limit.
   v.attempt += 1;
   if (static_cast<int>(v.attempt) >= options_.cleanup_max_attempts) v.needs_attention = true;
   if (CommitRequest(job.request_id, v, false, nullptr).ok()) {
