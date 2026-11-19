@@ -41,7 +41,10 @@ const char kUsage[] =
     "  describe ID                  token, records, retention and holds of a subject\n"
     "  log events [--after-seq N] [--limit N]\n"
     "  stats                        engine statistics JSON\n"
+    "  cleanup pause | cleanup run  hold or release the cleanup scheduler (this process)\n"
     "  serve                        JSON lines on stdin/stdout (docs/protocol.md)\n"
+    "  session                      one engine process, many commands: each stdin line is a\n"
+    "                               JSON array of command words; output ends with @@end RC\n"
     "\n"
     "--hold-cleanup keeps the cleanup scheduler paused for this invocation (requests stay\n"
     "CLEANUP_PENDING); the next invocation without it runs the cleanup job.\n";
@@ -125,6 +128,10 @@ std::string ParseCommand(const std::vector<std::string>& w, std::string* op, Val
   if (c == "describe") return *op = "describe_subject", need(1, "external_id");
   if (c == "log" && sub == "events") return *op = "audit_events", none(2);
   if (c == "stats") return *op = "statistics", none(1);
+  if (c == "cleanup" && (sub == "pause" || sub == "run")) {
+    (*args)["paused"] = Value::Bool(sub == "pause");
+    return *op = "cleanup_pause", none(2);
+  }
   return "unknown command \"" + (pos.empty() ? w[0] : c + (sub.empty() ? "" : " " + sub)) + "\"";
 }
 
@@ -168,6 +175,45 @@ int Serve(cli::Context& ctx) {
     Value::Object o = out.as_object();
     o["id"] = id;
     std::cout << json::Canonical(Value::MakeObject(std::move(o))) << "\n" << std::flush;
+  }
+  return 0;
+}
+
+// session: each stdin line is a JSON array of CLI command words (optionally starting with
+// "--json"); prints the command's output and then "@@end RC" (ADR-20).
+int Session(cli::Context& ctx) {
+  for (std::string line; std::getline(std::cin, line);) {
+    if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+    std::vector<std::string> words;
+    std::string err;
+    auto parsed = json::Parse(line);
+    if (!parsed.ok() || parsed.value().kind() != Value::Kind::kArray) {
+      err = "a session line must be a JSON array of strings";
+    } else {
+      for (const Value& w : parsed.value().as_array()) {
+        if (!w.is_string()) err = "a session line must be a JSON array of strings";
+        else words.push_back(w.as_string());
+      }
+    }
+    bool as_json = false;
+    if (!words.empty() && words[0] == "--json") {
+      as_json = true;
+      words.erase(words.begin());
+    }
+    std::string op;
+    Value::Object args;
+    if (err.empty()) err = ParseCommand(words, &op, &args);
+    int rc = 2;
+    if (!err.empty()) {
+      std::cout << "usage error: " << err << "\n";
+    } else {
+      cli::Response r = cli::Execute(ctx, op, args);
+      ctx.store->WaitForErasureIdle();
+      if (as_json) std::cout << json::Canonical(r.ToJson()) << "\n";
+      else std::cout << r.text << "\n";
+      rc = r.usage_error ? 2 : r.code == Code::kOk ? 0 : 1;
+    }
+    std::cout << "@@end " << rc << "\n" << std::flush;
   }
   return 0;
 }
@@ -217,9 +263,10 @@ int main(int argc, char** argv) {
   if (g.encrypt != "on" && g.encrypt != "off") return Usage("--encrypt must be on or off");
   if (g.cleanup != "background" && g.cleanup != "prioritized") return Usage("--cleanup must be background or prioritized");
   const bool serve = words.size() == 1 && words[0] == "serve";
+  const bool session = words.size() == 1 && words[0] == "session";
   std::string op;
   Value::Object args;
-  if (!serve) {
+  if (!serve && !session) {
     std::string err = ParseCommand(words, &op, &args);
     if (!err.empty()) return Usage(err);
   }
@@ -272,6 +319,9 @@ int main(int argc, char** argv) {
   int rc = 0;
   if (serve) {
     rc = Serve(ctx);
+  } else if (session) {
+    store->WaitForErasureIdle();
+    rc = Session(ctx);
   } else {
     // Run the operation, then let the erasure sequence (and cleanup, unless held) settle.
     // Recovery may have queued work at open (a resumed step, a cleanup job): let it settle

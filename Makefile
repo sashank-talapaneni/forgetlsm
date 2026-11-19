@@ -49,8 +49,8 @@ tsan: rocksdb
 ci:
 	scripts/ci.sh
 
-demo:
-	@echo "demo not implemented yet"
+demo: build
+	scripts/demo.sh
 	@exit 1
 
 clean:

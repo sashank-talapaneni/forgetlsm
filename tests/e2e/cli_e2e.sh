@@ -113,4 +113,23 @@ has "serve in-process latency" "$(line 8 | j '["result"]["requests"][0]["latency
 check "serve events" "$(line 9 | j '["result"]["events"][0]["event_type"]')" "ERASURE_REQUESTED"
 check "serve verify" "$(line 10 | j '["result"]["ok"]')" "True"
 check "serve clock persisted" "$(cat "$S/log/sim_clock")" "2027-01-03"
+
+# session: one engine process, JSON-array command lines, "@@end RC" after each (ADR-20).
+X="$W/x"; "$BIN" --db "$X/db" --keys "$X/keys" --log "$X/log" --clock sim session > "$W/session.out" 2>&1 <<'IN'
+["clock","advance","--days","3"]
+["--json","insert","--ext","S000003","--valid-from","2027-01-01","--retention-until","2027-01-01","--payload","{\"a\":1}"]
+["bogus"]
+["cleanup","pause"]
+["erase","request","S000003"]
+["erase","list"]
+["cleanup","run"]
+["erase","list"]
+IN
+check "session exit" "$?" "0"
+check "session ends" "$(grep -c '^@@end ' "$W/session.out")" "8"
+has "session text" "$(sed -n 1p "$W/session.out")" "OK today 2027-01-04"
+check "session json" "$(sed -n 3p "$W/session.out" | j '["status"]')" "OK"
+check "session usage rc" "$(grep '^@@end ' "$W/session.out" | sed -n 3p)" "@@end 2"
+has "session cleanup held" "$(cat "$W/session.out")" "CLEANUP_PENDING"
+has "session cleanup ran" "$(tail -3 "$W/session.out")" "COMPLETED"
 exit $fail
