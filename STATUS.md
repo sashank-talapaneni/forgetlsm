@@ -1,6 +1,16 @@
 # STATUS
-Phase: P5a DONE (Prompt 10: cleanup scheduler + file check, COMPLETED in C/D). make test 238/238, make tsan 81 clean. Next = Prompt 11 (P5b: audit log, hash chain, checkpoint, verify_log, events in steps 1-7; T14 by content).
+Phase: P5b DONE (Prompt 11: audit log). make test 246/246. Next = Prompt 12 (P6a: A/B poller, inspect_files, T11, T12, T13; make tsan + fresh-clone ci.sh).
 Standing working rules are in CLAUDE.md "Working rules".
+
+## How Prompt 11 ended (2026-11-19)
+- src/engine/audit.{h,cpp}: JSON lines + SHA-256 chain, checkpoint, VerifyLog (5 reasons + first bad seq), AuditLog::Open continues the chain. Store: StoreOptions.log_dir, Emit in steps 1-7, cancel, holds, retention; RecoverAuditEvents (recovered=true); verify_log(). Replayer runs verify_log. ADR-15.
+- tests/audit_test.cpp (8): events + details per step, no identifiers in the log, cancel/skip/check-failed/deadline-missed, crash rule, log dir check, known-answer hash, T14 (10 tamper cases), restart chain. T8: 14 points x 2 = 28 SIGKILL runs, log verifies with every event type. T15 erasure trace includes verify_log.
+- Deliberate failures (restored): hash without prev_hash -> only after adding the known-answer test did it fail (Audit.HashFollowsSpecSectionEightByteForByte); recovery off -> Audit.MissingEvent + T8 failed.
+
+## Next 3 steps (Prompt 12, P6a)
+1. Tests first: T11 (independent fingerprint scan after COMPLETED, A-D), T12 (skipped compaction -> SST_HITS/WAL_HITS, CLEANUP_PENDING, CHECK_FAILED), T13 (snapshot held -> SNAPSHOT_OPEN, passes after release).
+2. A/B poller (file check once per second; opt-in real-time; deterministic under SimClock), inspect_files.
+3. make test, make tsan, fresh-clone ci.sh; STATUS; push.
 
 ## How Prompt 10 ended (2026-11-19)
 - src/engine/cleanup.cpp: EDF queue, B threads, flush all CFs + CompactRange kForce per range, coalescing (window 5 s, 128 MiB), purge after compaction, step 7 COMPLETED / attempt + NEEDS_ATTENTION / retry 1 s; recovery requeues CLEANUP_PENDING (external ID unknown). CleanupStats, SetCleanupPaused, last_file_check. WaitForErasureIdle also waits for cleanup.

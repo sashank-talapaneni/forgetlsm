@@ -127,3 +127,17 @@ Status: accepted (Working rule 1).
 8. DEADLINE_MISSED and CLEANUP_CHECK_FAILED are counted in CleanupStats (deadline_missed, last_lateness_us, checks_failed) until the audit log (Prompt 11) records them as events.
 9. Failpoints: cleanup.job_start, cleanup.skip_compaction (an armed error skips flush and compaction, not the check; T12), cleanup.before_complete. T8 now kills at 13 points (steps 1-7), encryption on and off.
 10. Recovery: CLEANUP_PENDING requests are queued on open with the external ID unknown (compaction covers the whole E prefix; the check covers token-keyed data only; external_id_checked = false, D22).
+
+## ADR-15: Audit log (P5b, Prompt 11)
+
+Status: accepted (Working rule 1).
+
+1. Location: StoreOptions.log_dir (CLI --log). Log = <log_dir>/log/audit.jsonl, checkpoint = <log_dir>/checkpoint/checkpoint ("seq hash_hex\n"; tmp, fsync, rename, fsync dir). Directories 0700, files 0600. log_dir must be outside the database directory. Empty log_dir = no audit (unit tests only).
+2. Event codes (canonical byte "event_type code"): spec section 8 table order, 1 ERASURE_REQUESTED ... 15 RETENTION_CHANGED; plus 16 ERASURE_CANCELLED for ADR-11's cancel (not in the spec table). resume_erasure writes no event.
+3. Line format: {"seq","real_time","event_type" (name),"request_id","token" (hex),"details" (canonical),"prev_hash","hash"} in that order; real_time = StoreOptions.real_time_us (injected in tests, so the demo log is deterministic). Hold and retention events carry request_id 0 and the subject's token.
+4. Details: POSTPONED {"HOLD_ACTIVE":n,"RETENTION_ACTIVE":m,"recheck_day":"YYYY-MM-DD" or null}; AUTHORIZED and CLEANUP_QUEUED {"deadline"}; TOMBSTONED {"versions_erased"}; CLEANUP_STARTED {"attempt"}; CLEANUP_CHECK_FAILED {"attempt","reason" = file-check outcome}; DEADLINE_MISSED {"lateness_us"}; CLEANUP_COMPLETED {"duration_us","entries_scanned","external_id_checked","files_scanned","hits"}; HOLD_* {"scope"}; RETENTION_CHANGED {"retention_until"}.
+5. Each event is appended right after its durable write (before the step's after_write failpoint), with an fsync per event. Hold/retention events are appended after the commit mutex is released (still under the subject lock).
+6. Verification order per line: MALFORMED (parse; seq = previous + 1), HASH_MISMATCH (recomputed hash, seq = the event's), CHAIN_BREAK (prev_hash != previous hash, seq = the event's), SEQ_GAP (seq = the missing one); then the checkpoint: CHECKPOINT_MISMATCH with seq = min(checkpoint seq, last seq) + 1 when they differ, or the checkpoint seq when only the hash differs. No log and no checkpoint = OK with 0 events.
+7. Crash rule: on open, before steps resume, every Q entry's implied events (by its stored timestamps) missing from the log are appended in step order with details + "recovered": true. A recovered CLEANUP_COMPLETED has zero counts and external_id_checked = false. DEADLINE_MISSED and CLEANUP_CHECK_FAILED are not implied by a state and are not recovered.
+8. A crash inside an append (torn line, or line written but checkpoint not yet) is reported by verify_log (MALFORMED / CHECKPOINT_MISMATCH); the engine does not repair it, since a repair could also accept a forged tail. On open, a torn last line is left as is and new events start on a new line. Failpoint audit.before_append (T8) loses one append to test the crash rule.
+9. No new commit types: events carry no transaction time, so the restart floor is unchanged.

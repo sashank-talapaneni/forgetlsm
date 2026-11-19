@@ -1,6 +1,6 @@
 // Child process for T8 (tests/erasure_keys_test.cpp). Not a test by itself.
 //
-//   forgetlsm_erasure_crash_child DB_DIR KEYS_DIR ENCRYPT(0|1) FAILPOINT
+//   forgetlsm_erasure_crash_child DB_DIR KEYS_DIR ENCRYPT(0|1) FAILPOINT LOG_DIR
 //
 // Creates subject S1 (CGPA 9.2 with a correction to 9.5: 3 versions; an advisory note:
 // 1 version; retention expired) and S2 (one record) with the simulated clock at
@@ -17,8 +17,8 @@
 
 int main(int argc, char** argv) {
   using namespace forgetlsm;
-  if (argc != 5) {
-    std::fprintf(stderr, "usage: %s DB_DIR KEYS_DIR ENCRYPT FAILPOINT\n", argv[0]);
+  if (argc != 6) {
+    std::fprintf(stderr, "usage: %s DB_DIR KEYS_DIR ENCRYPT FAILPOINT LOG_DIR\n", argv[0]);
     return 2;
   }
 #ifndef FL_FAILPOINTS
@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
   StoreOptions o;
   o.encrypt = std::string(argv[3]) == "1";
   if (o.encrypt) o.keys_dir = argv[2];
+  o.log_dir = argv[5];
   o.real_time_us = [] { return std::int64_t{1'800'000'000'000'000}; };
   auto store = Store::Open(argv[1], true, clock, tx, nullptr, o);
   if (!store.ok()) {

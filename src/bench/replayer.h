@@ -6,8 +6,8 @@
 // in that order, thread >= 0, a known op, exactly the documented args (unknown keys are
 // an error), valid dates, and refs that point to an earlier line of the right op in the
 // same thread or in an earlier phase. A malformed trace is rejected as a whole with
-// "trace line N: <reason>". verify_log and inspect_files (Prompts 11-12) are rejected for
-// now with "not implemented yet".
+// "trace line N: <reason>". inspect_files (Prompt 12) is rejected for now with
+// "not implemented yet".
 // In deterministic mode the replayer waits for the erasure worker to go idle after every
 // line, so request states are part of the deterministic outputs (T15, ADR-9 item 2).
 //
@@ -48,6 +48,7 @@ enum class TraceOpKind {
   kCancelErasure,
   kErasureStatus,
   kStatusByToken,
+  kVerifyLog,
 };
 const char* TraceOpName(TraceOpKind k);
 

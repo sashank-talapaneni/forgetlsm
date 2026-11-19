@@ -53,6 +53,7 @@ ReplayRun Replay(const Trace& trace, const ReplayOptions& options, const std::st
   TxTimeSource tx(clock);
   StoreOptions so;
   so.real_time_us = [] { return std::int64_t{1'800'000'000'000'000}; };  // deterministic deadlines
+  so.log_dir = dir.sub("log");  // audit log: real_time is injected, so it is deterministic too
   auto store = Store::Open(dir.sub("db"), true, clock, tx, nullptr, so);
   if (!store.ok()) {
     out.error = store.status().ToString();
@@ -251,7 +252,9 @@ TEST(Replayer, RejectsMalformedLinesWithTheLineNumber) {
       {kHeader + kInsert + Line2("lunch", 0, "history", h), "trace line 3: phase must be load, warmup or measure"},
       {kHeader + kInsert + Line2("load", -1, "history", h), "trace line 3: thread must be in"},
       {kHeader + kInsert + Line2("load", 0, "frobnicate", h), "trace line 3: unknown op \"frobnicate\""},
-      {kHeader + kInsert + Line2("load", 0, "verify_log", ""), "trace line 3: op verify_log is not implemented yet"},
+      {kHeader + kInsert + Line2("load", 0, "inspect_files", "\"subject_ref\": 1"),
+       "trace line 3: op inspect_files is not implemented yet"},
+      {kHeader + kInsert + Line2("load", 0, "verify_log", "\"x\": 1"), "trace line 3: verify_log: unknown argument"},
       {kHeader + kInsert + Line2("load", 0, "release_hold", "\"hold_ref\": 1"),
        "trace line 3: release_hold: hold_ref 1 is not a place_hold line"},
       {kHeader + kInsert + Line2("load", 0, "place_hold", "\"external_id\": \"S000001\", \"scope\": \"RECORD\""),
@@ -320,6 +323,10 @@ TEST(T15, ErasureTraceReplaysIdenticallyWithRequestStates) {
   EXPECT_GT(by["request_erasure OK"], 0);
   EXPECT_GT(by["erasure_status OK"], 0);
   EXPECT_GT(by["status_by_token OK"], 0);
+  EXPECT_GT(by["verify_log OK"], 0);
+  for (const OpRecord& x : a.records) {
+    if (x.kind == TraceOpKind::kVerifyLog) { EXPECT_NE(x.output.find("; OK events="), std::string::npos) << x.output; }
+  }
   std::printf("T15 erasure trace: %zu lines;", a.records.size());
   for (const auto& [k, n] : by) std::printf(" %s=%d", k.c_str(), n);
   std::printf("\n");

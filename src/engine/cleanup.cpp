@@ -208,7 +208,11 @@ void Store::CleanupLoop() {
 }
 
 std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJob>& group, bool merged) {
-  for (const CleanupJob& j : group) (void)FpHit("cleanup.job_start", j.request_id);  // observation
+  for (const CleanupJob& j : group) {
+    (void)FpHit("cleanup.job_start", j.request_id);  // observation
+    auto q = ReadRequest(j.request_id);
+    Emit(EventType::kCleanupStarted, j.request_id, j.token, {{"attempt", JInt(q.ok() ? q.value().attempt : 0)}});
+  }
   rocksdb::ColumnFamilyHandle* cfs[] = {db_->versions(), db_->subject_index(), db_->policy_state(),
                                         db_->audit_meta()};
   bool skip = false;
@@ -283,21 +287,34 @@ bool Store::CompleteOrFail(const CleanupJob& job) {
   RequestValue v = q.value();
   if (fc.passed()) {
     const std::int64_t now = RealTimeUs();
-    if (now > v.deadline) {
+    const bool missed = now > v.deadline;
+    if (missed) {
       std::lock_guard<std::mutex> g(cr_->mu);
-      ++cr_->stats.deadline_missed;  // DEADLINE_MISSED event with the lateness (Prompt 11)
+      ++cr_->stats.deadline_missed;
       cr_->stats.last_lateness_us = now - v.deadline;
     }
     if (!FpHit("cleanup.before_complete", job.request_id).ok()) return false;
     v.state = RequestState::kCompleted;
     v.last_error = 0;
     auto t = CommitRequest(job.request_id, v, true, [&](TxTime at) { v.completed_at = at; });
-    return t.ok();
+    if (!t.ok()) return false;
+    // DEADLINE_MISSED with the lateness, logged before CLEANUP_COMPLETED (spec section 7).
+    if (missed) Emit(EventType::kDeadlineMissed, job.request_id, job.token, {{"lateness_us", JInt(now - v.deadline)}});
+    Emit(EventType::kCleanupCompleted, job.request_id, job.token,
+         {{"duration_us", JInt(fc.duration_us)},
+          {"entries_scanned", JInt(static_cast<std::int64_t>(fc.entries_scanned))},
+          {"external_id_checked", json::Value::Bool(fc.external_id_checked)},
+          {"files_scanned", JInt(static_cast<std::int64_t>(fc.files_scanned))},
+          {"hits", JInt(static_cast<std::int64_t>(fc.hits))}});
+    return true;
   }
   // CLEANUP_CHECK_FAILED (Prompt 11 logs it): attempt + 1, NEEDS_ATTENTION after the limit.
   v.attempt += 1;
   if (static_cast<int>(v.attempt) >= options_.cleanup_max_attempts) v.needs_attention = true;
-  (void)CommitRequest(job.request_id, v, false, nullptr);
+  if (CommitRequest(job.request_id, v, false, nullptr).ok()) {
+    Emit(EventType::kCleanupCheckFailed, job.request_id, job.token,
+         {{"attempt", JInt(v.attempt)}, {"reason", JStr(FileCheckOutcomeName(fc.outcome))}});
+  }
   return false;
 }
 

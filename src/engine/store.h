@@ -42,6 +42,7 @@
 
 #include "engine/bitemporal.h"
 #include "engine/clock.h"
+#include "engine/audit.h"
 #include "engine/db.h"
 #include "engine/filecheck.h"
 #include "engine/key_manager.h"
@@ -99,6 +100,10 @@ struct StoreOptions {
   std::uint64_t coalesce_max_bytes = 128ull << 20;       // merged span limit, 128 MiB
   int cleanup_retry_ms = 1000;             // retry after a failed file check (step 7)
   int cleanup_max_attempts = 10;           // then NEEDS_ATTENTION (still retried)
+  // Audit log directory (spec section 8, ADR-15): <log_dir>/log and <log_dir>/checkpoint.
+  // Must be outside the database directory. Empty = no audit log (unit tests only; the
+  // CLI and fl_bench always pass --log).
+  std::string log_dir;
 };
 
 // Counters of the cleanup scheduler (tests T19/T20, fl_bench statistics).
@@ -204,6 +209,9 @@ class Store {
   CleanupStats cleanup_stats() const;
   // Test hook: a paused scheduler queues jobs but starts none (T19, T20).
   void SetCleanupPaused(bool paused);
+  // verify_log (spec section 8): NOT_FOUND if the store has no audit log.
+  Result<VerifyResult> verify_log() const;
+  const AuditLog* audit_log() const { return audit_.get(); }
   // Last file-check result of a request's cleanup job, if one ran in this process.
   std::optional<FileCheckResult> last_file_check(std::int64_t request_id) const;
 
@@ -324,6 +332,13 @@ class Store {
   void CollectDueLocked() const;
   void UpdateMinRecheckLocked() const;
   std::int64_t RealTimeUs() const;
+  // Appends an audit event after its durable write (no-op without a log). An append
+  // failure is recorded in audit_errors_; recovery appends missing events on open.
+  void Emit(EventType type, std::int64_t request_id, const keys::Token& token,
+            json::Value::Object details = {}) const;
+  // Spec section 8 crash rule: events implied by stored states but missing from the log
+  // are appended with recovered = true (on open, before steps resume).
+  Status RecoverAuditEvents();
   // Cleanup scheduler (cleanup.cpp).
   struct CleanupJob {
     std::int64_t request_id = 0;
@@ -348,6 +363,8 @@ class Store {
   std::unique_ptr<PayloadCodec> codec_;
   StoreOptions options_;
   std::unique_ptr<Db> db_;
+  std::unique_ptr<AuditLog> audit_;
+  mutable std::atomic<std::uint64_t> audit_errors_{0};
 
   // Every lock of the store (lock_manager.h has the lock order).
   mutable LockManager locks_;

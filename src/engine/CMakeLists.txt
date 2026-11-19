@@ -1,5 +1,6 @@
 add_library(forgetlsm_engine STATIC
   aes_gcm_codec.cpp
+  audit.cpp
   cleanup.cpp
   bitemporal.cpp
   clock.cpp

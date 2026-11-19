@@ -102,7 +102,10 @@ inline std::string GenerateTrace(std::uint64_t seed, const TraceGenOptions& o = 
     std::vector<std::uint64_t> my_holds, my_requests;
     for (const Ref& h : holds) if (h.thread == thread) my_holds.push_back(h.seq);
     for (const Ref& q : requests) if (q.thread == thread) my_requests.push_back(q.seq);
-    switch (draw(8)) {
+    switch (draw(9)) {
+      case 8:
+        line(phase, thread, "verify_log", "");
+        break;
       case 0:
         line(phase, thread, "set_retention", ext_arg + ", \"record_ref\": " + std::to_string(r.ref) +
                                                 ", \"retention_until\": " + day(base + static_cast<Day>(draw(90))));

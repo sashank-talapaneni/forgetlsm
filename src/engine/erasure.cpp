@@ -52,6 +52,14 @@ std::vector<values::RequestBlocker> ToStored(const std::vector<Blocker>& reasons
   return out;
 }
 
+json::Value::Object PostponedDetails(const RequestValue& v) {
+  std::int64_t retention = 0, hold = 0;
+  for (const values::RequestBlocker& b : v.blockers) (b.kind == 0 ? retention : hold) += 1;
+  return {{"HOLD_ACTIVE", JInt(hold)},
+          {"RETENTION_ACTIVE", JInt(retention)},
+          {"recheck_day", v.recheck_day == kOpenValidEnd ? json::Value::Null() : JStr(FormatDay(v.recheck_day))}};
+}
+
 std::string TxText(TxTime t) { return t == kNoTxTime ? "-" : std::to_string(t); }
 
 }  // namespace
@@ -144,6 +152,7 @@ Result<std::int64_t> Store::request_erasure(const std::string& external_id, Stop
         auto committed = CommitRequest(0, q, false, [&](TxTime t) { q.requested_at = t; });
         if (!committed.ok()) return committed.status();
         const TxTime t = committed.value();
+        Emit(EventType::kErasureRequested, t, token);
         FL_FAILPOINT("erasure.step1.after_write", t);
         Enqueue(t);
         {
@@ -171,6 +180,7 @@ Status Store::cancel_erasure(std::int64_t request_id) {
   v.last_error = 0;
   auto t = CommitRequest(request_id, v, false, [&](TxTime at) { v.cancelled_at = at; });
   if (!t.ok()) return t.status();
+  Emit(EventType::kErasureCancelled, request_id, v.token);
   std::lock_guard<std::mutex> g(er_->mu);
   er_->postponed.erase(request_id);
   er_->queue.erase(request_id);
@@ -319,6 +329,7 @@ Status Store::Step2Locked(std::int64_t request_id, RequestValue q) {
         if (first) v.postponed_at = at;
       });
       if (!t.ok()) return t.status();
+      Emit(EventType::kErasurePostponed, request_id, v.token, PostponedDetails(v));
       FL_FAILPOINT("erasure.step2.after_write", request_id);
     }
     std::lock_guard<std::mutex> g(er_->mu);
@@ -334,6 +345,7 @@ Status Store::Step2Locked(std::int64_t request_id, RequestValue q) {
   v.last_error = 0;
   auto t = CommitRequest(request_id, v, false, [&](TxTime at) { v.authorized_at = at; });
   if (!t.ok()) return t.status();
+  Emit(EventType::kErasureAuthorized, request_id, v.token, {{"deadline", JInt(v.deadline)}});
   {
     std::lock_guard<std::mutex> g(er_->mu);
     er_->postponed.erase(request_id);
@@ -356,6 +368,7 @@ Status Store::Step3Locked(std::int64_t request_id, RequestValue q) {
   if (!t.ok()) return t.status();
   // Drop the subject from the key cache (zeroed); there is no plaintext cache.
   if (keys_) keys_->Drop(q.token);
+  Emit(EventType::kAccessBlocked, request_id, q.token);
   FL_FAILPOINT("erasure.step3.after_write", request_id);
   return Status::Ok();
 }
@@ -374,6 +387,7 @@ Status Store::Step4Locked(std::int64_t request_id, RequestValue q) {
   q.last_error = 0;
   auto t = CommitRequest(request_id, q, true, [&](TxTime at) { q.key_removed_at = at; });
   if (!t.ok()) return t.status();
+  Emit(keys_ ? EventType::kKeyRemoved : EventType::kKeyRemovalSkipped, request_id, q.token);
   FL_FAILPOINT("erasure.step4.after_write", request_id);
   return Status::Ok();
 }
@@ -434,6 +448,8 @@ Status Store::Step5(std::int64_t request_id, const keys::Token& token) {
     std::lock_guard<std::mutex> g(er_->mu);
     er_->external_ids[request_id] = external_id;  // memory only (D22)
   }
+  Emit(EventType::kTombstoned, request_id, token, {{"versions_erased", JInt(static_cast<std::int64_t>(versions_erased))}});
+  Emit(EventType::kCleanupQueued, request_id, token, {{"deadline", JInt(v.deadline)}});
   EnqueueCleanup({request_id, token, external_id, v.deadline, v.authorized_at});
   FL_FAILPOINT("erasure.step5.after_write", request_id);
   return Status::Ok();
@@ -485,6 +501,67 @@ Result<TokenStatus> Store::status_by_token(const keys::Token& token) const {
 }
 
 // --------------------------------------------------------------- recovery ----
+
+void Store::Emit(EventType type, std::int64_t request_id, const keys::Token& token,
+                 json::Value::Object details) const {
+  if (!audit_) return;
+#ifdef FL_FAILPOINTS
+  // T8: a kill between a durable write and its event (recovery appends it, recovered=true).
+  if (!failpoint::Hit("audit.before_append", static_cast<std::int64_t>(type)).ok()) {
+    ++audit_errors_;
+    return;
+  }
+#endif
+  if (!audit_->Append(RealTimeUs(), type, request_id, token, std::move(details)).ok()) ++audit_errors_;
+}
+
+Result<VerifyResult> Store::verify_log() const {
+  NoteOperation();
+  if (!audit_) return Status::NotFound("no audit log (log_dir not set)");
+  return audit_->Verify();
+}
+
+Status Store::RecoverAuditEvents() {
+  if (!audit_) return Status::Ok();
+  auto all = ListErasureRequests();
+  if (!all.ok()) return all.status();
+  for (const ErasureStatus& r : all.value()) {
+    const RequestValue& q = r.q;
+    const std::set<EventType> have = audit_->TypesFor(r.request_id);
+    auto add = [&](EventType t, json::Value::Object details) {
+      if (have.count(t) != 0) return Status::Ok();
+      details["recovered"] = json::Value::Bool(true);
+      return audit_->Append(RealTimeUs(), t, r.request_id, q.token, std::move(details));
+    };
+    std::vector<std::pair<EventType, json::Value::Object>> implied;
+    implied.push_back({EventType::kErasureRequested, {}});
+    if (q.postponed_at != kNoTxTime) implied.push_back({EventType::kErasurePostponed, PostponedDetails(q)});
+    if (q.authorized_at != kNoTxTime) implied.push_back({EventType::kErasureAuthorized, {{"deadline", JInt(q.deadline)}}});
+    if (q.blocked_at != kNoTxTime) implied.push_back({EventType::kAccessBlocked, {}});
+    if (q.key_removed_at != kNoTxTime &&
+        have.count(EventType::kKeyRemoved) + have.count(EventType::kKeyRemovalSkipped) == 0) {
+      implied.push_back({keys_ ? EventType::kKeyRemoved : EventType::kKeyRemovalSkipped, {}});
+    }
+    if (q.tombstoned_at != kNoTxTime) {
+      auto ts = status_by_token(q.token);
+      const std::int64_t n = ts.ok() && ts.value().versions_erased ? static_cast<std::int64_t>(*ts.value().versions_erased) : 0;
+      implied.push_back({EventType::kTombstoned, {{"versions_erased", JInt(n)}}});
+      implied.push_back({EventType::kCleanupQueued, {{"deadline", JInt(q.deadline)}}});
+    }
+    if (q.completed_at != kNoTxTime) {
+      implied.push_back({EventType::kCleanupStarted, {{"attempt", JInt(q.attempt)}}});
+      implied.push_back({EventType::kCleanupCompleted,
+                         {{"duration_us", JInt(0)}, {"entries_scanned", JInt(0)}, {"external_id_checked", json::Value::Bool(false)},
+                          {"files_scanned", JInt(0)}, {"hits", JInt(0)}}});
+    }
+    if (q.cancelled_at != kNoTxTime) implied.push_back({EventType::kErasureCancelled, {}});
+    for (auto& [t, d] : implied) {
+      Status st = add(t, std::move(d));
+      if (!st.ok()) return st;
+    }
+  }
+  return Status::Ok();
+}
 
 Status Store::RecoverErasures() {
   auto all = ListErasureRequests();

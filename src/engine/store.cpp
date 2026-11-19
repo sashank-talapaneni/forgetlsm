@@ -47,6 +47,16 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
                                            const Clock& clock, TxTimeSource& tx,
                                            std::unique_ptr<PayloadCodec> codec,
                                            StoreOptions options) {
+  namespace fsys = std::filesystem;
+  auto inside_dir = [](const std::string& a, const std::string& b) {  // a inside b (or equal)
+    std::error_code ec;
+    const fsys::path pa = fsys::weakly_canonical(a, ec), pb = fsys::weakly_canonical(b, ec);
+    auto m = std::mismatch(pb.begin(), pb.end(), pa.begin(), pa.end());
+    return m.first == pb.end();
+  };
+  if (!options.log_dir.empty() && (inside_dir(options.log_dir, path) || inside_dir(path, options.log_dir))) {
+    return Status::Error("audit log directory must be outside the database directory");  // D16
+  }
   std::unique_ptr<KeyManager> key_manager;
   if (options.encrypt) {
     // D9: the key store lives outside the RocksDB directory.
@@ -88,6 +98,14 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
   // Spec section 6 recovery, before any operation is accepted.
   s->er_ = std::make_unique<ErasureRuntime>();
   s->cr_ = std::make_unique<CleanupRuntime>();
+  if (!options.log_dir.empty()) {
+    auto log = AuditLog::Open(options.log_dir);
+    if (!log.ok()) return log.status();
+    s->audit_ = std::move(log).value();
+    // Events implied by stored states but missing (a crash between write and append).
+    Status ar = s->RecoverAuditEvents();
+    if (!ar.ok()) return ar;
+  }
   Status rec = s->RecoverErasures();
   if (!rec.ok()) return rec;
   s->StartErasureThreads();
@@ -550,12 +568,15 @@ Status Store::set_retention(const std::string& external_id, std::uint64_t record
     if (!rkey.ok()) return rkey.status();
     values::RetentionValue v = r.value();
     v.retention_until = retention_until;
-    LockManager::CommitGuard commit(locks_);
-    tx_->next();  // one commit, one T; the R value has no field for it (ADR-10 item 3)
-    rocksdb::WriteBatch batch;
-    batch.Put(db_->policy_state(), rkey.value(), values::Encode(v));
-    rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
-    if (!s.ok()) return FromRocks(s, "set_retention write");
+    {
+      LockManager::CommitGuard commit(locks_);
+      tx_->next();  // one commit, one T; the R value has no field for it (ADR-10 item 3)
+      rocksdb::WriteBatch batch;
+      batch.Put(db_->policy_state(), rkey.value(), values::Encode(v));
+      rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
+      if (!s.ok()) return FromRocks(s, "set_retention write");
+    }
+    Emit(EventType::kRetentionChanged, 0, token, {{"retention_until", JStr(FormatDay(retention_until))}});
     RecheckSubject(token);  // recheck trigger (spec section 5)
     return Status::Ok();
   });
@@ -575,15 +596,19 @@ Result<std::int64_t> Store::place_hold(const std::string& external_id, values::H
           auto r = ReadRetention(ro, token, record_id);
           if (!r.ok()) return r.status();
         }
-        LockManager::CommitGuard commit(locks_);
-        const TxTime t = tx_->next();  // hold_id = T (spec section 2)
-        auto hkey = keys::Encode(keys::HoldKey{token, t});
-        if (!hkey.ok()) return hkey.status();
-        values::HoldValue h{scope, record_id, t, kOpenTxEnd};
-        rocksdb::WriteBatch batch;
-        batch.Put(db_->policy_state(), hkey.value(), values::Encode(h));
-        rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
-        if (!s.ok()) return FromRocks(s, "place_hold write");
+        TxTime t = 0;
+        {
+          LockManager::CommitGuard commit(locks_);
+          t = tx_->next();  // hold_id = T (spec section 2)
+          auto hkey = keys::Encode(keys::HoldKey{token, t});
+          if (!hkey.ok()) return hkey.status();
+          values::HoldValue h{scope, record_id, t, kOpenTxEnd};
+          rocksdb::WriteBatch batch;
+          batch.Put(db_->policy_state(), hkey.value(), values::Encode(h));
+          rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
+          if (!s.ok()) return FromRocks(s, "place_hold write");
+        }
+        Emit(EventType::kHoldPlaced, 0, token, {{"scope", JStr(values::HoldScopeName(scope))}});
         return t;
       });
 }
@@ -624,12 +649,15 @@ Status Store::release_hold(std::int64_t hold_id) {
     if (!h.value().active()) return Status::NotFound("hold already released");
     // No erasure check: release_hold is allowed on a blocked subject (ADR-10 item 4).
     values::HoldValue v = h.value();
-    LockManager::CommitGuard commit(locks_);
-    v.released_at = tx_->next();
-    rocksdb::WriteBatch batch;
-    batch.Put(db_->policy_state(), hkey.value(), values::Encode(v));
-    s = db_->raw()->Write(db_->ordinary_write(), &batch);
-    if (!s.ok()) return FromRocks(s, "release_hold write");
+    {
+      LockManager::CommitGuard commit(locks_);
+      v.released_at = tx_->next();
+      rocksdb::WriteBatch batch;
+      batch.Put(db_->policy_state(), hkey.value(), values::Encode(v));
+      s = db_->raw()->Write(db_->ordinary_write(), &batch);
+      if (!s.ok()) return FromRocks(s, "release_hold write");
+    }
+    Emit(EventType::kHoldReleased, 0, *found, {{"scope", JStr(values::HoldScopeName(v.scope))}});
     RecheckSubject(*found);  // recheck trigger (spec section 5)
     return Status::Ok();
   }

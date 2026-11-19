@@ -43,6 +43,7 @@ const char* TraceOpName(TraceOpKind k) {
     case TraceOpKind::kCancelErasure: return "cancel_erasure";
     case TraceOpKind::kErasureStatus: return "erasure_status";
     case TraceOpKind::kStatusByToken: return "status_by_token";
+    case TraceOpKind::kVerifyLog: return "verify_log";
   }
   return "?";
 }
@@ -82,13 +83,14 @@ const std::map<std::string, TraceOpKind>& Implemented() {
       {"set_retention", TraceOpKind::kSetRetention}, {"place_hold", TraceOpKind::kPlaceHold},
       {"release_hold", TraceOpKind::kReleaseHold},   {"request_erasure", TraceOpKind::kRequestErasure},
       {"resume_erasure", TraceOpKind::kResumeErasure}, {"cancel_erasure", TraceOpKind::kCancelErasure},
-      {"erasure_status", TraceOpKind::kErasureStatus}, {"status_by_token", TraceOpKind::kStatusByToken}};
+      {"erasure_status", TraceOpKind::kErasureStatus}, {"status_by_token", TraceOpKind::kStatusByToken},
+      {"verify_log", TraceOpKind::kVerifyLog}};
   return m;
 }
 
 // Operations of docs/trace-schema.md that later phases implement.
 const std::set<std::string>& Later() {
-  static const std::set<std::string> s = {"verify_log", "inspect_files"};
+  static const std::set<std::string> s = {"inspect_files"};
   return s;
 }
 
@@ -111,6 +113,7 @@ const ArgSpec& Spec(TraceOpKind k) {
       {TraceOpKind::kCancelErasure, {{"request_ref"}, {}}},
       {TraceOpKind::kErasureStatus, {{"request_ref"}, {}}},
       {TraceOpKind::kStatusByToken, {{"subject_ref"}, {}}},
+      {TraceOpKind::kVerifyLog, {{}, {}}},
   };
   return m.at(k);
 }
@@ -497,6 +500,12 @@ Result<std::vector<OpRecord>> Replayer::Run(const Trace& trace, const ReplayOpti
           st = x.status();
           if (x.ok()) out = "; " + x.value().ToString();
         }
+        break;
+      }
+      case TraceOpKind::kVerifyLog: {
+        auto x = store_.verify_log();
+        st = x.status();
+        if (x.ok()) out = "; " + x.value().ToString();
         break;
       }
       case TraceOpKind::kStatusByToken: {

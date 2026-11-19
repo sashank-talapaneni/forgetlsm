@@ -292,12 +292,12 @@ struct ChildResult {
 ChildResult RunChild(const Env& env, bool encrypt, const std::string& failpoint) {
   ChildResult r;
   const std::string bin = FL_ERASURE_CRASH_CHILD;
-  const std::string db = env.db(), keys = env.dir.sub("keys"), enc = encrypt ? "1" : "0";
+  const std::string db = env.db(), keys = env.dir.sub("keys"), enc = encrypt ? "1" : "0", log = env.dir.sub("log");
   const pid_t pid = ::fork();
   if (pid == 0) {
     std::vector<char*> argv = {const_cast<char*>(bin.c_str()), const_cast<char*>(db.c_str()),
                                const_cast<char*>(keys.c_str()), const_cast<char*>(enc.c_str()),
-                               const_cast<char*>(failpoint.c_str()), nullptr};
+                               const_cast<char*>(failpoint.c_str()), const_cast<char*>(log.c_str()), nullptr};
     ::execv(argv[0], argv.data());
     ::_exit(127);
   }
@@ -314,13 +314,14 @@ TEST(T8, KillAtEveryStepBoundaryThenRecoverToCompleted) {
       "erasure.step2.after_write",  "erasure.step3.before_write",  "erasure.step3.after_write",
       "erasure.step4.before_write", "erasure.step4.after_remove",  "erasure.step4.after_write",
       "erasure.step5.before_write", "erasure.step5.after_write",  "cleanup.job_start",
-      "cleanup.before_complete",
+      "cleanup.before_complete",    "audit.before_append",
   };
   int runs = 0;
   for (bool encrypt : {false, true}) {
     for (const char* fp : points) {
       SCOPED_TRACE(std::string(fp) + (encrypt ? " encrypt=on" : " encrypt=off"));
       Env env(encrypt);
+      env.options.log_dir = env.dir.sub("log");
       const ChildResult child = RunChild(env, encrypt, fp);
       ASSERT_TRUE(child.killed) << "child exit " << child.exit_code;
       ++runs;
@@ -370,6 +371,20 @@ TEST(T8, KillAtEveryStepBoundaryThenRecoverToCompleted) {
       StoreInvariantChecker checker;
       EXPECT_TRUE(checker.Check(*store).ok());
       EXPECT_EQ(tx.last(), store->ScanMaxTxTime().value()) << "floor = last stored T after recovery";
+      // The log verifies and holds every event type of the request (spec section 8).
+      const VerifyResult vr = store->verify_log().value();
+      EXPECT_TRUE(vr.ok()) << vr.ToString();
+      std::set<EventType> want = {EventType::kErasureRequested, EventType::kErasureAuthorized,
+                                  EventType::kAccessBlocked,    EventType::kTombstoned,
+                                  EventType::kCleanupQueued,    EventType::kCleanupStarted,
+                                  EventType::kCleanupCompleted};
+      want.insert(encrypt ? EventType::kKeyRemoved : EventType::kKeyRemovalSkipped);
+      std::set<EventType> have = store->audit_log()->TypesFor(id);
+      EXPECT_EQ(have, want);
+      if (point == "audit.before_append") {
+        EXPECT_NE(ReadFile(AuditLogPath(env.dir.sub("log"))).find("\"recovered\":true"), std::string::npos)
+            << "the lost ERASURE_REQUESTED came back with recovered = true";
+      }
     }
   }
   std::printf("  T8 (steps 1-7): %d SIGKILL runs, every one recovered to COMPLETED\n", runs);
