@@ -1,5 +1,21 @@
 # STATUS
-Phase: P3a DONE (retention, holds, eligibility engine, erasure check in every read/write path), Prompt 6 complete; gate `make test` PASSED (190/190). Next: Prompt 7 (P3b: request persistence, steps 1-3, postponement/recheck, --stop-after/resume, T16, T21). Wait for the user before starting it. Gate 1 passed earlier (below).
+Phase: P3b DONE (Prompt 7: request persistence, erasure steps 1-3, postponement/recheck, cancel, --stop-after/resume, T16, T21 parts without keys). Gate: make test 210/210, make tsan 64 tests clean, fresh-clone ci.sh (see below). Next: Prompt 8 (P4a Key Manager). Wait for the user before starting it.
+Standing working rules are in CLAUDE.md "Working rules" (no stopping for ambiguities: ADR + continue; short reports).
+
+## How Prompt 7 ended (2026-11-19)
+- ADR-11 (team answers): Q bytes (108 + 22 per blocker; per-state T timestamps, updated_at, real-time deadline, flags stop_after/needs_attention); CANCELLED = state 8 (Q only); resume_erasure clears stop_after, idempotent; recheck timer notify-driven, opt-in real-time poll, immediate recheck of POSTPONED on open.
+- src/engine/erasure.cpp: request_erasure (step 1), cancel_erasure, resume_erasure, erasure_status, ListErasureRequests, advance_clock, NotifyClockChanged, WaitForErasureIdle; worker thread (steps 2-3 in request order, error -> last_error + retry after step_retry_ms; FailpointThrow = simulated crash stops the worker); recheck timer thread; recovery on Open (AUTHORIZED -> step 3 before Open returns). Failpoints erasure.step{1,2,3}.{before,after}_write.
+- Store: NoteOperation in every op; recheck triggers in insert (existing subject), set_retention, release_hold; EligibilityLocked factored out; ScanMaxTxTime covers Q (request_id, all timestamps, updated_at). TestOnlyWriteBlockedEntry kept for the P3a tests. Status code NOT_CANCELLABLE.
+- Tests: tests/erasure_test.cpp (17: steps 1-3, T5 x4, T6 through request_erasure, T16, Recheck x2, Cancel x2, T21, Demo steps 4-7, crash in each step (8 cases), error retry, concurrency x2), value codec Q x2, RestartFloor.CoversEveryErasureCommit.
+- Deliberate failures (done, restored): no X write in step 3 -> 8 tests failed; Q reason not persisted -> 9 failed; floor scan skipping Q -> 2 failed.
+- TSan: 64 tests clean; one more RocksDB-internal suppression (Arena::AllocateNewBlock, tests/tsan.supp explains).
+- Docs mismatch found: demo step 4 text names only the CGPA record, but on 2027-03-15 the advisory note (retention_until 2027-03-31) is also in retention; spec section 5 lists every blocker, so the engine stores both (recheck_day 2027-06-30 either way). The team should fix the Evaluation demo text or the dataset.
+- Not done (later prompts): steps 4-7, key file parts of T5/T6/T21, T21 "reaches COMPLETED", audit events, replayer ops for erasure (T15 request states), CLI.
+
+## Next 3 steps (Prompt 8, P4a)
+1. Key Manager tests first: key store dir, AES-256-GCM codec, cache, removal (D9).
+2. Wire the key cache drop into step 3; key-file parts of T5, T6, T21.
+3. Extend the restart floor test with any new commit type.
 
 ## Gate 1 (2026-11-19)
 - T1 differential, seeds 1-60 x 10,000 ops (ADR-7): PASSED (Prompt 3; "Full T1 progress" below).
@@ -73,13 +89,14 @@ Phase: P3a DONE (retention, holds, eligibility engine, erasure check in every re
 - RocksDB's CMake uses ccache automatically when it is installed; that is why a fresh-clone RocksDB build can take seconds.
 
 ## Open questions
-- None.
+- Demo step 4 text vs spec section 5 (see How Prompt 7 ended).
 
 ## Commands
 - `make test`: everything except the full T1 profile (~80 s with 3 jobs, under nice -n 10). `FL_JOBS=N` changes the job count everywhere.
 - `make t4-full` / `T4_RUNS=1-20 make t4-full`: full T4 crash profile; `FL_JOBS=3 BATCH=20 scripts/t4_batches.sh > /tmp/t4-batches.log 2>&1` runs it in resumable batches (MAX_BATCHES=N to stop early).
 - `build/tests/forgetlsm_tests --gtest_filter='CrashT4*:T15*:Replayer*:RestartFloor*:Json*'`: the Prompt 5 tests
 - `build/tests/forgetlsm_replay_driver tests/data/worked_example.jsonl /tmp/we-db --deterministic --outputs`: replay a trace by hand
+- `build/tests/forgetlsm_tests --gtest_filter='ErasureRequest*:T5.*:T6.Through*:T16*:T21*:Recheck*:Cancel*:Demo*:ErasureCrash*:ErasureConcurrency*:RestartFloor*'`: the Prompt 7 tests
 - `build/tests/forgetlsm_tests --gtest_filter='Eligibility*:Retention*:Holds*:T6*:T5Eligibility*:ErasureCheck*:RestartFloor*'`: the Prompt 6 tests
 - `make tsan`: ThreadSanitizer build (build-tsan/) + store/lock/concurrency/failpoint tests (~1 min of tests after the build).
 - `build/tests/forgetlsm_tests --gtest_filter='Concurrency*:StoreFailpoint*:PauseTest*:StoreT3*:LockManager*:LockOrder*'`: the Prompt 4 tests
