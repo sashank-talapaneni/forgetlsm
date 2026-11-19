@@ -2,6 +2,7 @@ add_library(forgetlsm_engine STATIC
   bitemporal.cpp
   clock.cpp
   db.cpp
+  erasure.cpp
   keys.cpp
   invariants.cpp
   json.cpp

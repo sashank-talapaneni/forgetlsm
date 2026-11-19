@@ -59,8 +59,15 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
   auto floor = s->ScanMaxTxTime();
   if (!floor.ok()) return floor.status();
   if (floor.value() != kNoTxTime) tx.raise_floor(floor.value());
+  // Spec section 6 recovery, before any operation is accepted.
+  s->er_ = std::make_unique<ErasureRuntime>();
+  Status rec = s->RecoverErasures();
+  if (!rec.ok()) return rec;
+  s->StartErasureThreads();
   return s;
 }
+
+Store::~Store() { StopErasureThreads(); }
 
 Result<TxTime> Store::ScanMaxTxTime() const {
   SnapshotGuard snap(db_->raw());
@@ -122,12 +129,28 @@ Result<TxTime> Store::ScanMaxTxTime() const {
     return Status::Ok();
   });
   if (!st.ok()) return st;
+  // Q entries: request_id and every per-state timestamp and updated_at (ADR-11 item 1).
+  // deadline is real time, not a transaction time, so it is not part of the floor.
+  st = scan_prefix(keys::kRequestPrefix, [&](std::string_view k, std::string_view v) -> Status {
+    auto qk = keys::DecodeRequestKey(k);
+    auto qv = values::DecodeRequestValue(v);
+    if (!qk.ok() || !qv.ok()) return Status::Error("floor scan: bad Q entry");
+    max = std::max(max, qk.value().request_id);
+    const values::RequestValue& q = qv.value();
+    for (TxTime t : {q.requested_at, q.postponed_at, q.authorized_at, q.blocked_at, q.key_removed_at,
+                     q.tombstoned_at, q.completed_at, q.cancelled_at, q.updated_at}) {
+      if (t != kNoTxTime) max = std::max(max, t);
+    }
+    return Status::Ok();
+  });
+  if (!st.ok()) return st;
   return max;
 }
 
 Status Store::Close() {
   // Callers must not close while operations are running; the commit mutex only makes
   // sure no commit is in flight.
+  StopErasureThreads();
   LockManager::CommitGuard commit(locks_);
   return db_ ? db_->Close() : Status::Ok();
 }
@@ -150,20 +173,6 @@ Status Store::check_subject_state(const rocksdb::ReadOptions& ro, const std::str
                              std::to_string(x.value().request_id) + ", " +
                              values::RequestStateName(x.value().state) + ")";
   return access == Access::kRead ? Status::Erased(detail) : Status::SubjectErasing(detail);
-}
-
-template <typename R, typename Fn>
-R Store::WithSubjectLock(const std::string& external_id, LockManager::Mode mode, Fn&& fn) const {
-  const rocksdb::ReadOptions ro;
-  for (int attempt = 0; attempt < 8; ++attempt) {
-    auto before = ResolveSubject(ro, external_id);
-    if (!before.ok()) return before.status();
-    LockManager::SubjectGuard subject_lock(locks_, before.value(), mode);
-    auto token = ResolveSubject(ro, external_id);
-    if (!token.ok()) return token.status();
-    if (token.value() == before.value()) return fn(token.value());
-  }
-  return Status::Error("subject mapping changed; retries exhausted");
 }
 
 Result<values::RetentionValue> Store::ReadRetention(const rocksdb::ReadOptions& ro, const keys::Token& token,
@@ -250,6 +259,7 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
   if (external_id.empty() || external_id.size() > kMaxExternalIdBytes) {
     return Status::Error("external ID must be 1 to 64 bytes");
   }
+  NoteOperation();
   if (!(valid_from < kOpenValidEnd)) {
     return Status::InvalidInterval("valid_from must be before the open end");
   }
@@ -337,12 +347,15 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
   rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
   if (!s.ok()) return FromRocks(s, "insert_record write");
   FL_FAILPOINT("insert.after_write", t);
+  // Recheck trigger (spec section 5): a new record can add a blocker.
+  if (!new_subject) RecheckSubject(token);
   return id;
 }
 
 Result<std::vector<std::uint64_t>> Store::correct(const std::string& external_id,
                                                   std::uint64_t record_id, Day valid_from,
                                                   Day valid_to, const std::string& payload) {
+  NoteOperation();
   // Spec section 4 step 1: take the subject's exclusive lock. The token is found first,
   // then confirmed under the lock (the mapping could change in between once erasure
   // deletes E entries, P3); on a change, try again.
@@ -483,6 +496,7 @@ Result<std::vector<std::uint64_t>> Store::CorrectLocked(const std::string& exter
 // ------------------------------------------------------ retention and holds ----
 
 Status Store::set_retention(const std::string& external_id, std::uint64_t record_id, Day retention_until) {
+  NoteOperation();
   return WithSubjectLock<Status>(external_id, LockManager::Mode::kExclusive, [&](const keys::Token& token) -> Status {
     const rocksdb::ReadOptions ro;  // latest state under the exclusive lock
     Status state = check_subject_state(ro, external_id, token, Access::kWrite);  // Freeze (spec 5)
@@ -498,12 +512,15 @@ Status Store::set_retention(const std::string& external_id, std::uint64_t record
     rocksdb::WriteBatch batch;
     batch.Put(db_->policy_state(), rkey.value(), values::Encode(v));
     rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
-    return s.ok() ? Status::Ok() : FromRocks(s, "set_retention write");
+    if (!s.ok()) return FromRocks(s, "set_retention write");
+    RecheckSubject(token);  // recheck trigger (spec section 5)
+    return Status::Ok();
   });
 }
 
 Result<std::int64_t> Store::place_hold(const std::string& external_id, values::HoldScope scope,
                                        std::uint64_t record_id) {
+  NoteOperation();
   return WithSubjectLock<Result<std::int64_t>>(
       external_id, LockManager::Mode::kExclusive, [&](const keys::Token& token) -> Result<std::int64_t> {
         const rocksdb::ReadOptions ro;
@@ -529,6 +546,7 @@ Result<std::int64_t> Store::place_hold(const std::string& external_id, values::H
 }
 
 Status Store::release_hold(std::int64_t hold_id) {
+  NoteOperation();
   // Find the subject: H keys are token-first, so scan every H key for this hold_id
   // (ADR-10 item 4). Then lock the subject and look again under the lock.
   for (int attempt = 0; attempt < 8; ++attempt) {
@@ -568,50 +586,57 @@ Status Store::release_hold(std::int64_t hold_id) {
     rocksdb::WriteBatch batch;
     batch.Put(db_->policy_state(), hkey.value(), values::Encode(v));
     s = db_->raw()->Write(db_->ordinary_write(), &batch);
-    return s.ok() ? Status::Ok() : FromRocks(s, "release_hold write");
+    if (!s.ok()) return FromRocks(s, "release_hold write");
+    RecheckSubject(*found);  // recheck trigger (spec section 5)
+    return Status::Ok();
   }
   return Status::NotFound("unknown hold");
 }
 
 Result<Eligibility> Store::EvaluateEligibility(const std::string& external_id) const {
+  NoteOperation();
   // Spec section 6 step 2: evaluated under the subject's exclusive lock.
   return WithSubjectLock<Result<Eligibility>>(
       external_id, LockManager::Mode::kExclusive, [&](const keys::Token& token) -> Result<Eligibility> {
         const rocksdb::ReadOptions ro;
         Status state = check_subject_state(ro, external_id, token, Access::kWrite);
         if (!state.ok()) return state;
-        std::vector<RecordRetention> records;
-        std::vector<HoldInfo> holds;
-        auto scan = [&](const keys::KeyRange& range, auto&& fn) -> Status {
-          rocksdb::ReadOptions o = ro;
-          rocksdb::Slice upper(range.end);
-          o.iterate_upper_bound = &upper;
-          std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(o, db_->policy_state()));
-          for (it->Seek(range.start); it->Valid(); it->Next()) {
-            Status st = fn(std::string_view(it->key().data(), it->key().size()),
-                           std::string_view(it->value().data(), it->value().size()));
-            if (!st.ok()) return st;
-          }
-          return FromRocks(it->status(), "scan policy_state");
-        };
-        Status st = scan(keys::RetentionRange(token), [&](std::string_view k, std::string_view v) -> Status {
-          auto rk = keys::DecodeRetentionKey(k);
-          auto rv = values::DecodeRetentionValue(v);
-          if (!rk.ok() || !rv.ok()) return Status::Error("bad R entry");
-          records.push_back({rk.value().record_id, rv.value().retention_until});
-          return Status::Ok();
-        });
-        if (!st.ok()) return st;
-        st = scan(keys::HoldRange(token), [&](std::string_view k, std::string_view v) -> Status {
-          auto hk = keys::DecodeHoldKey(k);
-          auto hv = values::DecodeHoldValue(v);
-          if (!hk.ok() || !hv.ok()) return Status::Error("bad H entry");
-          holds.push_back({hk.value().hold_id, hv.value()});
-          return Status::Ok();
-        });
-        if (!st.ok()) return st;
-        return forgetlsm::EvaluateEligibility(clock_->today(), records, holds);
+        return EligibilityLocked(ro, token);
       });
+}
+
+Result<Eligibility> Store::EligibilityLocked(const rocksdb::ReadOptions& ro, const keys::Token& token) const {
+  std::vector<RecordRetention> records;
+  std::vector<HoldInfo> holds;
+  auto scan = [&](const keys::KeyRange& range, auto&& fn) -> Status {
+    rocksdb::ReadOptions o = ro;
+    rocksdb::Slice upper(range.end);
+    o.iterate_upper_bound = &upper;
+    std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(o, db_->policy_state()));
+    for (it->Seek(range.start); it->Valid(); it->Next()) {
+      Status st = fn(std::string_view(it->key().data(), it->key().size()),
+                     std::string_view(it->value().data(), it->value().size()));
+      if (!st.ok()) return st;
+    }
+    return FromRocks(it->status(), "scan policy_state");
+  };
+  Status st = scan(keys::RetentionRange(token), [&](std::string_view k, std::string_view v) -> Status {
+    auto rk = keys::DecodeRetentionKey(k);
+    auto rv = values::DecodeRetentionValue(v);
+    if (!rk.ok() || !rv.ok()) return Status::Error("bad R entry");
+    records.push_back({rk.value().record_id, rv.value().retention_until});
+    return Status::Ok();
+  });
+  if (!st.ok()) return st;
+  st = scan(keys::HoldRange(token), [&](std::string_view k, std::string_view v) -> Status {
+    auto hk = keys::DecodeHoldKey(k);
+    auto hv = values::DecodeHoldValue(v);
+    if (!hk.ok() || !hv.ok()) return Status::Error("bad H entry");
+    holds.push_back({hk.value().hold_id, hv.value()});
+    return Status::Ok();
+  });
+  if (!st.ok()) return st;
+  return forgetlsm::EvaluateEligibility(clock_->today(), records, holds);
 }
 
 #ifdef FL_FAILPOINTS
@@ -633,6 +658,7 @@ Status Store::TestOnlyWriteBlockedEntry(const std::string& external_id, std::int
 
 Result<std::vector<Version>> Store::ReadForQuery(const std::string& external_id,
                                                  std::uint64_t record_id) const {
+  NoteOperation();
   // Spec section 9: take the subject stripe shared, then read under a snapshot taken
   // while holding it. The token is found first and confirmed under the lock.
   for (int attempt = 0; attempt < 8; ++attempt) {

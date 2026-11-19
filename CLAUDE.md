@@ -23,6 +23,14 @@ The person prompting does not write code and will pause when their token allowan
 8. Never fake results. Numbers shown in the UI or report come from the engine or files it wrote. Fixtures live only in `ui/fixtures/`, labelled "Sample data, not measured".
 9. End each phase with: what works, how to run it, what to try by hand (exact commands), what is missing.
 
+## Working rules (standing, from Prompt 7 on; they override older rules where they differ)
+
+1. Do NOT stop to ask about spec ambiguities. Pick the recommended option, record it as an ADR, keep going, and list those choices in the report. Stop only if a gate fails twice for the same reason, or a choice would contradict explicit spec text or change the data layout or interface of something that already passed a gate.
+2. Run `make test` after every prompt. Run `make tsan` and the fresh-clone check (`scripts/ci.sh`) ONLY at gate prompts (Gate 2, Gate 3, core freeze) or when concurrency code changed.
+3. Keep: tests first, one deliberate-failure check per new test family, small commits, push at the end of each prompt. Do not re-read whole docs, only the sections the prompt needs.
+4. No progress commentary or recaps between steps. After each prompt print a SHORT report (under 20 lines): gate result, test count, commit hash, decisions made, anything skipped or failing, CPU temperature. This replaces the long STATUS REPORT format below.
+5. Keep the existing thread and heat limits (FL_JOBS, default 3; nice -n 10 for long runs) as they are.
+
 ## Fixed decisions (summary; the spec has the full text)
 
 - Valid time int32 days since 1970-01-01 (UTC); open end = INT32_MAX. Transaction time int64 microseconds from an injected clock, strictly increasing; one commit = one transaction time. Intervals half-open [start, end).

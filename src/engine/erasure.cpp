@@ -1,0 +1,510 @@
+// Erasure request persistence, steps 1-3, postponement and recheck, stop_after/resume
+// and recovery (spec sections 5, 6 and 9; ADR-1; ADR-11). Members of Store (store.h).
+//
+// Threads: request_erasure (step 1) runs in the caller. One erasure worker runs steps 2-3
+// for queued requests in request order (later steps 4-5). One recheck-timer thread queues
+// POSTPONED requests whose recheck_day has come; it is woken by operations, never by
+// sleeping on the simulated clock (ADR-11 item 4).
+//
+// Every state write is one synchronous WriteBatch (durable_write) with its own transaction
+// time T, under the subject's exclusive lock and the commit mutex (lock order ADR-8).
+// er_->mu is a leaf lock: taken briefly, never held while taking a LockManager lock.
+//
+// Failpoints (context = request_id; FailpointThrow = simulated crash, the worker stops):
+//   erasure.step1.before_write / after_write   request_erasure, caller thread
+//   erasure.step2.before_write / after_write   POSTPONED or AUTHORIZED write
+//   erasure.step3.before_write / after_write   X entry + ACCESS_BLOCKED write
+#include <rocksdb/write_batch.h>
+
+#include <algorithm>
+#include <chrono>
+
+#include "engine/failpoint.h"
+#include "engine/store.h"
+
+namespace forgetlsm {
+
+namespace {
+
+using values::RequestState;
+using values::RequestValue;
+
+bool IsOpen(RequestState s) { return s != RequestState::kCompleted && s != RequestState::kCancelled; }
+
+std::vector<values::RequestBlocker> ToStored(const std::vector<Blocker>& reasons) {
+  std::vector<values::RequestBlocker> out;
+  for (const Blocker& b : reasons) {
+    values::RequestBlocker r;
+    if (b.kind == Blocker::Kind::kRetentionActive) {
+      r.kind = 0;
+      r.record_id = b.record_id;
+      r.retention_until = b.retention_until;
+    } else {
+      r.kind = 1;
+      r.record_id = b.record_id;
+      r.hold_id = b.hold_id;
+      r.scope = static_cast<std::uint8_t>(b.scope);
+    }
+    out.push_back(r);
+  }
+  return out;
+}
+
+std::string TxText(TxTime t) { return t == kNoTxTime ? "-" : std::to_string(t); }
+
+}  // namespace
+
+std::string ErasureStatus::ToString() const {
+  std::string out = "request " + std::to_string(request_id) + " " + values::RequestStateName(q.state);
+  for (const values::RequestBlocker& b : q.blockers) {
+    if (b.kind == 0) {
+      out += " RETENTION_ACTIVE(record=" + std::to_string(b.record_id) + ", until=" + FormatDay(b.retention_until) + ")";
+    } else {
+      const auto scope = static_cast<values::HoldScope>(b.scope);
+      out += " HOLD_ACTIVE(hold=" + std::to_string(b.hold_id) + ", scope=" + values::HoldScopeName(scope) +
+             (scope == values::HoldScope::kRecord ? ", record=" + std::to_string(b.record_id) : "") + ")";
+    }
+  }
+  if (q.recheck_day != kOpenValidEnd) out += " recheck_day=" + FormatDay(q.recheck_day);
+  if (q.stop_after_block) out += paused() ? " PAUSED(stop_after=block)" : " stop_after=block";
+  if (q.needs_attention) out += " NEEDS_ATTENTION";
+  if (q.last_error != 0) out += " last_error=IO_ERROR";
+  out += " attempt=" + std::to_string(q.attempt);
+  out += " requested_at=" + TxText(q.requested_at) + " postponed_at=" + TxText(q.postponed_at) +
+         " authorized_at=" + TxText(q.authorized_at) + " blocked_at=" + TxText(q.blocked_at);
+  if (q.cancelled_at != kNoTxTime) out += " cancelled_at=" + TxText(q.cancelled_at);
+  return out;
+}
+
+std::int64_t Store::RealTimeUs() const {
+  if (options_.real_time_us) return options_.real_time_us();
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+Result<RequestValue> Store::ReadRequest(std::int64_t request_id) const {
+  auto qkey = keys::Encode(keys::RequestKey{request_id});
+  if (!qkey.ok()) return Status::NotFound("unknown request");
+  std::string raw;
+  rocksdb::Status s = db_->raw()->Get(rocksdb::ReadOptions(), db_->policy_state(), qkey.value(), &raw);
+  if (s.IsNotFound()) return Status::NotFound("unknown request");
+  if (!s.ok()) return FromRocks(s, "read Q entry");
+  return values::DecodeRequestValue(raw);
+}
+
+Result<TxTime> Store::CommitRequest(std::int64_t request_id, RequestValue& q, bool write_x,
+                                    const std::function<void(TxTime)>& stamp) {
+  std::optional<std::string> xkey;
+  if (write_x) {
+    auto k = keys::Encode(keys::BlockedKey{q.token});
+    if (!k.ok()) return k.status();
+    xkey = k.value();
+  }
+  LockManager::CommitGuard commit(locks_);
+  const TxTime t = tx_->next();
+  const std::int64_t id = request_id == 0 ? t : request_id;  // step 1: request_id = T (spec 2)
+  auto qkey = keys::Encode(keys::RequestKey{id});
+  if (!qkey.ok()) return qkey.status();
+  q.updated_at = t;
+  if (stamp) stamp(t);
+  rocksdb::WriteBatch batch;
+  batch.Put(db_->policy_state(), qkey.value(), values::Encode(q));
+  if (xkey) {
+    batch.Put(db_->policy_state(), *xkey, values::Encode(values::BlockedValue{id, q.state}));
+  }
+  rocksdb::Status s = db_->raw()->Write(db_->durable_write(), &batch);  // erasure state: sync
+  if (!s.ok()) return FromRocks(s, "erasure state write");
+  return t;
+}
+
+// ------------------------------------------------------------------ step 1 ----
+
+Result<std::int64_t> Store::request_erasure(const std::string& external_id, StopAfter stop_after) {
+  NoteOperation();
+  return WithSubjectLock<Result<std::int64_t>>(
+      external_id, LockManager::Mode::kExclusive, [&](const keys::Token& token) -> Result<std::int64_t> {
+        {
+          std::lock_guard<std::mutex> g(er_->mu);
+          auto it = er_->open_by_token.find(token);
+          if (it != er_->open_by_token.end()) return it->second;  // spec 3: the existing request_id
+        }
+        FL_FAILPOINT("erasure.step1.before_write", 0);
+        RequestValue q;
+        q.token = token;
+        q.state = RequestState::kRequested;
+        q.stop_after_block = stop_after == StopAfter::kBlock;
+        auto committed = CommitRequest(0, q, false, [&](TxTime t) { q.requested_at = t; });
+        if (!committed.ok()) return committed.status();
+        const TxTime t = committed.value();
+        FL_FAILPOINT("erasure.step1.after_write", t);
+        Enqueue(t);
+        {
+          std::lock_guard<std::mutex> g(er_->mu);
+          er_->open_by_token[token] = t;
+        }
+        return t;
+      });
+}
+
+// ---------------------------------------------------------- cancel, resume ----
+
+Status Store::cancel_erasure(std::int64_t request_id) {
+  NoteOperation();
+  auto first = ReadRequest(request_id);
+  if (!first.ok()) return first.status();
+  LockManager::SubjectGuard lock(locks_, first.value().token, LockManager::Mode::kExclusive);
+  auto q = ReadRequest(request_id);  // again, under the lock
+  if (!q.ok()) return q.status();
+  RequestValue v = q.value();
+  if (v.state != RequestState::kPostponed) {
+    return Status::NotCancellable(std::string("request is ") + values::RequestStateName(v.state));
+  }
+  v.state = RequestState::kCancelled;
+  v.last_error = 0;
+  auto t = CommitRequest(request_id, v, false, [&](TxTime at) { v.cancelled_at = at; });
+  if (!t.ok()) return t.status();
+  std::lock_guard<std::mutex> g(er_->mu);
+  er_->postponed.erase(request_id);
+  er_->queue.erase(request_id);
+  er_->delayed.erase(request_id);
+  auto it = er_->open_by_token.find(v.token);
+  if (it != er_->open_by_token.end() && it->second == request_id) er_->open_by_token.erase(it);
+  UpdateMinRecheckLocked();
+  er_->idle_cv.notify_all();
+  return Status::Ok();
+}
+
+Status Store::resume_erasure(std::int64_t request_id) {
+  NoteOperation();
+  auto first = ReadRequest(request_id);
+  if (!first.ok()) return first.status();
+  if (!first.value().stop_after_block) return Status::Ok();  // ADR-11 item 3: nothing to do
+  LockManager::SubjectGuard lock(locks_, first.value().token, LockManager::Mode::kExclusive);
+  auto q = ReadRequest(request_id);
+  if (!q.ok()) return q.status();
+  RequestValue v = q.value();
+  if (!v.stop_after_block) return Status::Ok();
+  v.stop_after_block = false;
+  auto t = CommitRequest(request_id, v, false, nullptr);
+  if (!t.ok()) return t.status();
+  if (IsOpen(v.state)) Enqueue(request_id);
+  return Status::Ok();
+}
+
+Result<ErasureStatus> Store::erasure_status(std::int64_t request_id) const {
+  NoteOperation();
+  auto q = ReadRequest(request_id);
+  if (!q.ok()) return q.status();
+  return ErasureStatus{request_id, q.value()};
+}
+
+Result<std::vector<ErasureStatus>> Store::ListErasureRequests() const {
+  const keys::KeyRange range = keys::AllRequestRange();
+  rocksdb::ReadOptions ro;
+  rocksdb::Slice upper(range.end);
+  ro.iterate_upper_bound = &upper;
+  std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(ro, db_->policy_state()));
+  std::vector<ErasureStatus> out;
+  for (it->Seek(range.start); it->Valid(); it->Next()) {
+    auto k = keys::DecodeRequestKey(std::string_view(it->key().data(), it->key().size()));
+    if (!k.ok()) return Status::Error("Q key: " + k.status().ToString());
+    auto v = values::DecodeRequestValue(std::string_view(it->value().data(), it->value().size()));
+    if (!v.ok()) return Status::Error("Q value: " + v.status().ToString());
+    out.push_back({k.value().request_id, v.value()});
+  }
+  if (!it->status().ok()) return FromRocks(it->status(), "scan Q entries");
+  return out;
+}
+
+// ------------------------------------------------------------- steps 2, 3 ----
+
+Status Store::RunRequest(std::int64_t request_id) {
+  auto first = ReadRequest(request_id);
+  if (!first.ok()) return first.status();
+  // Steps 2 and 3 run in one exclusive-lock hold (spec section 5, atomic authorization).
+  LockManager::SubjectGuard lock(locks_, first.value().token, LockManager::Mode::kExclusive);
+  auto q = ReadRequest(request_id);  // again, under the lock (cancel/resume may have run)
+  if (!q.ok()) return q.status();
+  Status st;
+  switch (q.value().state) {
+    case RequestState::kRequested:
+    case RequestState::kPostponed:
+      st = Step2Locked(request_id, q.value());
+      break;
+    case RequestState::kAuthorized:
+      st = Step3Locked(request_id, q.value());
+      break;
+    default:
+      // ACCESS_BLOCKED: paused by stop_after=block (ADR-1), or waiting for step 4, which
+      // Prompt 8 adds. Later states: Prompts 8-12. CANCELLED/COMPLETED: nothing to do.
+      return Status::Ok();
+  }
+  if (!st.ok()) {
+    // Spec section 6: record last_error (best effort) and retry the same step later.
+    auto again = ReadRequest(request_id);
+    if (again.ok() && again.value().last_error == 0) {
+      RequestValue v = again.value();
+      v.last_error = 1;
+      (void)CommitRequest(request_id, v, false, nullptr);
+    }
+  }
+  return st;
+}
+
+Status Store::Step2Locked(std::int64_t request_id, RequestValue q) {
+  auto e = EligibilityLocked(rocksdb::ReadOptions(), q.token);
+  if (!e.ok()) return e.status();
+  if (!e.value().eligible) {
+    auto blockers = ToStored(e.value().reasons);
+    const Day recheck = e.value().recheck_day ? *e.value().recheck_day : kOpenValidEnd;
+    const bool unchanged = q.state == RequestState::kPostponed && q.blockers == blockers &&
+                           q.recheck_day == recheck && q.last_error == 0;
+    if (!unchanged) {
+      FL_FAILPOINT("erasure.step2.before_write", request_id);
+      RequestValue v = q;
+      v.state = RequestState::kPostponed;
+      v.blockers = std::move(blockers);
+      v.recheck_day = recheck;
+      v.last_error = 0;
+      // postponed_at = T of the FIRST postponement; a later reason change keeps it
+      // (its T is in updated_at, ADR-11 item 1).
+      const bool first = v.postponed_at == kNoTxTime;
+      auto t = CommitRequest(request_id, v, false, [&](TxTime at) {
+        if (first) v.postponed_at = at;
+      });
+      if (!t.ok()) return t.status();
+      FL_FAILPOINT("erasure.step2.after_write", request_id);
+    }
+    std::lock_guard<std::mutex> g(er_->mu);
+    er_->postponed[request_id] = {q.token, recheck};
+    UpdateMinRecheckLocked();
+    return Status::Ok();
+  }
+  // Eligible: AUTHORIZED with authorized_at = T and deadline = real time + D_cleanup (D13).
+  FL_FAILPOINT("erasure.step2.before_write", request_id);
+  RequestValue v = q;
+  v.state = RequestState::kAuthorized;
+  v.deadline = RealTimeUs() + options_.cleanup_deadline_us;
+  v.last_error = 0;
+  auto t = CommitRequest(request_id, v, false, [&](TxTime at) { v.authorized_at = at; });
+  if (!t.ok()) return t.status();
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    er_->postponed.erase(request_id);
+    UpdateMinRecheckLocked();
+  }
+  FL_FAILPOINT("erasure.step2.after_write", request_id);
+  // Step 3 in the same lock hold.
+  return Step3Locked(request_id, v);
+}
+
+Status Store::Step3Locked(std::int64_t request_id, RequestValue q) {
+  FL_FAILPOINT("erasure.step3.before_write", request_id);
+  // One synchronous WriteBatch: the X entry and the new Q state; the postponement reason
+  // is cleared (spec section 6 step 3).
+  q.state = RequestState::kAccessBlocked;
+  q.blockers.clear();
+  q.recheck_day = kOpenValidEnd;
+  q.last_error = 0;
+  auto t = CommitRequest(request_id, q, true, [&](TxTime at) { q.blocked_at = at; });
+  if (!t.ok()) return t.status();
+  // Drop the subject from the key cache and every plaintext cache: there are none yet
+  // (the key cache arrives with the Key Manager in Prompt 8).
+  FL_FAILPOINT("erasure.step3.after_write", request_id);
+  return Status::Ok();
+}
+
+// --------------------------------------------------------------- recovery ----
+
+Status Store::RecoverErasures() {
+  auto all = ListErasureRequests();
+  if (!all.ok()) return all.status();
+  std::vector<std::int64_t> step3;
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    for (const ErasureStatus& r : all.value()) {
+      if (!IsOpen(r.q.state)) continue;
+      er_->open_by_token[r.q.token] = r.request_id;
+      switch (r.q.state) {
+        case RequestState::kRequested:  // -> step 2
+          er_->queue.insert(r.request_id);
+          break;
+        case RequestState::kPostponed:  // back into the recheck timer; one immediate recheck
+          er_->postponed[r.request_id] = {r.q.token, r.q.recheck_day};
+          er_->queue.insert(r.request_id);
+          break;
+        case RequestState::kAuthorized:  // -> step 3 before any operation is accepted
+          step3.push_back(r.request_id);
+          break;
+        case RequestState::kAccessBlocked:  // -> step 4 (Prompt 8) unless paused
+          if (!r.q.stop_after_block) er_->queue.insert(r.request_id);
+          break;
+        default:  // KEY_REMOVED, CLEANUP_PENDING: Prompts 8-12
+          break;
+      }
+    }
+    UpdateMinRecheckLocked();
+  }
+  for (std::int64_t id : step3) {
+    Status st = RunRequest(id);
+    if (!st.ok()) return Status::Error("recovery of request " + std::to_string(id) + ": " + st.ToString());
+  }
+  return Status::Ok();
+}
+
+// ---------------------------------------------------- worker, timer, hooks ----
+
+void Store::Enqueue(std::int64_t request_id) const {
+  std::lock_guard<std::mutex> g(er_->mu);
+  er_->queue.insert(request_id);
+  er_->work_cv.notify_one();
+}
+
+void Store::RecheckSubject(const keys::Token& token) const {
+  std::lock_guard<std::mutex> g(er_->mu);
+  auto it = er_->open_by_token.find(token);
+  if (it == er_->open_by_token.end()) return;
+  if (er_->postponed.count(it->second) == 0) return;
+  er_->queue.insert(it->second);
+  er_->work_cv.notify_one();
+}
+
+void Store::UpdateMinRecheckLocked() const {
+  Day m = kOpenValidEnd;
+  for (const auto& [id, p] : er_->postponed) m = std::min(m, p.second);
+  min_recheck_day_.store(m);
+}
+
+void Store::CollectDueLocked() const {
+  const Day today = clock_->today();
+  bool any = false;
+  for (const auto& [id, p] : er_->postponed) {
+    if (p.second != kOpenValidEnd && today >= p.second) {
+      any |= er_->queue.insert(id).second;
+    }
+  }
+  if (any) er_->work_cv.notify_one();
+}
+
+void Store::NoteOperation() const {
+  if (!er_) return;
+  const Day m = min_recheck_day_.load();
+  if (m == kOpenValidEnd || clock_->today() < m) return;
+  std::lock_guard<std::mutex> g(er_->mu);
+  er_->timer_kick = true;
+  er_->timer_cv.notify_one();
+}
+
+void Store::NotifyClockChanged() const {
+  std::lock_guard<std::mutex> g(er_->mu);
+  er_->timer_kick = true;
+  er_->timer_cv.notify_one();
+}
+
+Result<Day> Store::advance_clock(SimClock& clock, std::int32_t days) {
+  Status st = clock.advance_days(days);
+  if (!st.ok()) return st;
+  NotifyClockChanged();
+  return clock.day();
+}
+
+void Store::WaitForErasureIdle() const {
+  std::unique_lock<std::mutex> g(er_->mu);
+  CollectDueLocked();  // a due recheck counts as work, even before the timer wakes
+  er_->idle_cv.wait(g, [&] {
+    return er_->dead || er_->stop || (er_->queue.empty() && er_->delayed.empty() && !er_->busy);
+  });
+}
+
+bool Store::ErasureWorkerCrashed() const {
+  std::lock_guard<std::mutex> g(er_->mu);
+  return er_->dead;
+}
+
+void Store::StartErasureThreads() {
+  er_->worker = std::thread([this] { WorkerLoop(); });
+  er_->timer = std::thread([this] { TimerLoop(); });
+}
+
+void Store::StopErasureThreads() {
+  if (!er_) return;
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    er_->stop = true;
+    er_->work_cv.notify_all();
+    er_->timer_cv.notify_all();
+    er_->idle_cv.notify_all();
+  }
+  if (er_->worker.joinable()) er_->worker.join();
+  if (er_->timer.joinable()) er_->timer.join();
+}
+
+void Store::WorkerLoop() {
+  std::unique_lock<std::mutex> g(er_->mu);
+  while (true) {
+    // Move retries that are due back into the queue.
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = er_->delayed.begin(); it != er_->delayed.end();) {
+      if (it->second <= now) {
+        er_->queue.insert(it->first);
+        it = er_->delayed.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (er_->stop) break;
+    if (er_->queue.empty()) {
+      er_->idle_cv.notify_all();
+      if (er_->delayed.empty()) {
+        er_->work_cv.wait(g);
+      } else {
+        auto next = std::min_element(er_->delayed.begin(), er_->delayed.end(),
+                                     [](const auto& a, const auto& b) { return a.second < b.second; });
+        er_->work_cv.wait_until(g, next->second);
+      }
+      continue;
+    }
+    const std::int64_t id = *er_->queue.begin();  // request order (spec section 6)
+    er_->queue.erase(er_->queue.begin());
+    er_->busy = true;
+    g.unlock();
+    Status st;
+    bool crashed = false;
+    try {
+      st = RunRequest(id);
+    } catch (const failpoint::FailpointThrow&) {
+      crashed = true;  // a test simulates the process dying here
+    }
+    g.lock();
+    er_->busy = false;
+    if (crashed) {
+      er_->dead = true;
+      er_->queue.clear();
+      er_->delayed.clear();
+      er_->idle_cv.notify_all();
+      break;
+    }
+    if (!st.ok() && st.code() != Code::kNotFound) {
+      er_->delayed[id] = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.step_retry_ms);
+    }
+    if (er_->queue.empty() && er_->delayed.empty()) er_->idle_cv.notify_all();
+  }
+}
+
+void Store::TimerLoop() {
+  std::unique_lock<std::mutex> g(er_->mu);
+  while (!er_->stop) {
+    if (options_.recheck_poll_ms > 0) {
+      er_->timer_cv.wait_for(g, std::chrono::milliseconds(options_.recheck_poll_ms),
+                             [&] { return er_->stop || er_->timer_kick; });
+    } else {
+      er_->timer_cv.wait(g, [&] { return er_->stop || er_->timer_kick; });
+    }
+    if (er_->stop) break;
+    er_->timer_kick = false;
+    if (!er_->dead) CollectDueLocked();
+  }
+}
+
+}  // namespace forgetlsm

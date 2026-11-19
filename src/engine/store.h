@@ -15,16 +15,27 @@
 // the subject lock (shared for reads, exclusive for writes). With an X entry, reads
 // return ERASED and writes SUBJECT_ERASING; release_hold is the exception (ADR-10 item 4).
 //
-// Not yet: request_erasure and the erasure steps (Prompt 7), encryption (Prompt 8).
+// Erasure (spec section 6, ADR-1, ADR-11; erasure.cpp): request_erasure runs step 1 and
+// returns; one erasure worker thread runs steps 2-3 (later 2-5) in request order; one
+// recheck-timer thread queues POSTPONED requests whose recheck_day has come. Recovery on
+// Open reads every Q entry and resumes (AUTHORIZED -> step 3 before Open returns).
+// Every erasure state write is one synchronous WriteBatch with its own T.
+// Not yet: steps 4-7 (Prompts 8-12), encryption (Prompt 8).
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -43,6 +54,31 @@ namespace forgetlsm {
 struct StoreOptions {
   // Test-only lower limit for the per-commit version check (ADR-5 item 3); clamped to 1..255.
   int max_versions_per_commit = kMaxVersionsPerCommit;
+  // D_cleanup (D13): deadline = real time at authorization + this. Default 5 s.
+  std::int64_t cleanup_deadline_us = 5'000'000;
+  // Real time in microseconds for the deadline (D13). Empty = std::chrono::system_clock.
+  // Tests inject a fixed function so Q entries are deterministic (ADR-11 item 1).
+  std::function<std::int64_t()> real_time_us;
+  // Recheck timer real-time poll interval; 0 = off (default; notify-driven only,
+  // ADR-11 item 4). serve and fl_bench with --clock real set 1000.
+  int recheck_poll_ms = 0;
+  // Delay before an erasure step that failed with an error is retried (spec section 6: 1 s).
+  int step_retry_ms = 1000;
+};
+
+// request_erasure's optional stop (ADR-1): kBlock halts the sequence after ACCESS_BLOCKED
+// until resume_erasure.
+enum class StopAfter { kNone, kBlock };
+
+// erasure_status result: the Q entry as stored.
+struct ErasureStatus {
+  std::int64_t request_id = 0;
+  values::RequestValue q;
+  // Paused by stop_after=block at ACCESS_BLOCKED (ADR-1).
+  bool paused() const { return q.stop_after_block && q.state == values::RequestState::kAccessBlocked; }
+  // e.g. "request 1804636800000003 POSTPONED RETENTION_ACTIVE(record=..., until=2027-06-30)
+  //       recheck_day=2027-06-30 attempt=0"
+  std::string ToString() const;
 };
 
 class Store {
@@ -54,7 +90,8 @@ class Store {
                                              const Clock& clock, TxTimeSource& tx,
                                              std::unique_ptr<PayloadCodec> codec = nullptr,
                                              StoreOptions options = {});
-  Status Close();
+  Status Close();  // stops the erasure threads, then closes RocksDB
+  ~Store();
 
   // ---- writes (spec section 3) ----
   Result<std::uint64_t> insert_record(const std::string& external_id, Day valid_from,
@@ -79,6 +116,31 @@ class Store {
   // subject's exclusive lock, at the Clock's today. Writes nothing (ADR-10 item 1).
   // NOT_FOUND for an unknown subject, SUBJECT_ERASING when blocked.
   Result<Eligibility> EvaluateEligibility(const std::string& external_id) const;
+
+  // ---- erasure (spec sections 3 and 6, ADR-1, ADR-11) ----
+  // Step 1: persists a REQUESTED Q entry (synchronous write) and queues it for the worker.
+  // request_id = the commit's T. NOT_FOUND for an unknown subject; an open request (not
+  // COMPLETED, not CANCELLED) for the subject returns its existing request_id.
+  Result<std::int64_t> request_erasure(const std::string& external_id, StopAfter stop_after = StopAfter::kNone);
+  // Only a POSTPONED request: -> CANCELLED. NOT_CANCELLABLE otherwise, NOT_FOUND if unknown.
+  Status cancel_erasure(std::int64_t request_id);
+  // ADR-11 item 3: clears stop_after (synchronous write) and queues the next step; OK and
+  // nothing written when stop_after is not set; NOT_FOUND if unknown.
+  Status resume_erasure(std::int64_t request_id);
+  Result<ErasureStatus> erasure_status(std::int64_t request_id) const;
+  // Every Q entry in request_id order (tests, later CLI/UI).
+  Result<std::vector<ErasureStatus>> ListErasureRequests() const;
+  // advance_clock (spec section 3): moves the simulated clock and rechecks postponed
+  // requests. Returns the new day.
+  Result<Day> advance_clock(SimClock& clock, std::int32_t days);
+  // Tells the recheck timer that the clock changed (callers that move the clock directly).
+  void NotifyClockChanged() const;
+  // Blocks until the erasure worker has nothing runnable: queue empty, no step running, no
+  // retry pending, and no due recheck. Paused requests do not count. Returns at once if the
+  // worker was stopped by a test failpoint (FailpointThrow = simulated crash).
+  void WaitForErasureIdle() const;
+  // True after a FailpointThrow stopped the erasure worker (tests simulate a crash with it).
+  bool ErasureWorkerCrashed() const;
 
 #ifdef FL_FAILPOINTS
   // TEST ONLY (compiled with FL_FAILPOINTS, never in Release builds): writes the subject's
@@ -113,7 +175,8 @@ class Store {
 
   // The highest transaction time stored anywhere (ADR-9 item 1): versions tx_start and
   // finite tx_end, S created_tx. kNoTxTime for an empty database. Later phases add every
-  // transaction time they store (hold_id, request_id, Q timestamps, M erased_at).
+  // transaction time they store (M erased_at, later). Covers hold_id/placed_at/released_at,
+  // the X request_id, and every Q request_id and Q timestamp (ADR-11 item 1).
   Result<TxTime> ScanMaxTxTime() const;
 
   Db& db() { return *db_; }
@@ -157,6 +220,35 @@ class Store {
   Result<std::vector<Version>> ReadForQuery(const std::string& external_id,
                                             std::uint64_t record_id) const;
   Result<keys::Token> NewToken(const rocksdb::ReadOptions& ro) const;
+  // Eligibility from the subject's R and H entries (caller holds the exclusive lock).
+  Result<Eligibility> EligibilityLocked(const rocksdb::ReadOptions& ro, const keys::Token& token) const;
+
+  // ---- erasure machinery (erasure.cpp) ----
+  Result<values::RequestValue> ReadRequest(std::int64_t request_id) const;
+  // One synchronous WriteBatch under the commit mutex with a fresh T: sets q.updated_at = T,
+  // calls stamp(T) (per-state timestamps), puts the Q entry and, if write_x, the X entry
+  // {request_id, q.state}. request_id 0 means "use T" (step 1). Caller holds the subject
+  // lock. Returns T.
+  Result<TxTime> CommitRequest(std::int64_t request_id, values::RequestValue& q, bool write_x,
+                               const std::function<void(TxTime)>& stamp);
+  Status RecoverErasures();             // on Open: rebuild the index, run step 3 where due
+  void StartErasureThreads();
+  void StopErasureThreads();
+  void WorkerLoop();
+  void TimerLoop();
+  // Runs the request's next steps under its subject lock (steps 2-3 in P3b).
+  Status RunRequest(std::int64_t request_id);
+  Status Step2Locked(std::int64_t request_id, values::RequestValue q);
+  Status Step3Locked(std::int64_t request_id, values::RequestValue q);
+  void Enqueue(std::int64_t request_id) const;
+  // Recheck trigger (spec section 5): queues the subject's POSTPONED request, if any.
+  void RecheckSubject(const keys::Token& token) const;
+  // "The engine tests that day on every operation": wakes the timer when a recheck is due.
+  void NoteOperation() const;
+  // Queues every POSTPONED request with recheck_day <= today. Caller holds er_->mu.
+  void CollectDueLocked() const;
+  void UpdateMinRecheckLocked() const;
+  std::int64_t RealTimeUs() const;
 
   const Clock* clock_ = nullptr;
   TxTimeSource* tx_ = nullptr;
@@ -166,6 +258,37 @@ class Store {
 
   // Every lock of the store (lock_manager.h has the lock order).
   mutable LockManager locks_;
+
+  // Erasure worker and recheck timer state. er_->mu is a leaf lock: it is never held
+  // while taking any LockManager lock (it may be taken while holding one).
+  struct ErasureRuntime {
+    std::mutex mu;
+    std::condition_variable work_cv;   // worker: queue/delayed/stop changed
+    std::condition_variable idle_cv;   // WaitForErasureIdle
+    std::condition_variable timer_cv;  // timer: kick/stop
+    std::set<std::int64_t> queue;      // runnable request_ids, request order (spec 6)
+    std::map<std::int64_t, std::chrono::steady_clock::time_point> delayed;  // retry after an error
+    std::map<keys::Token, std::int64_t> open_by_token;  // open request of each subject
+    std::map<std::int64_t, std::pair<keys::Token, Day>> postponed;  // request -> (token, recheck_day)
+    bool busy = false, stop = false, dead = false, timer_kick = false;
+    std::thread worker, timer;
+  };
+  std::unique_ptr<ErasureRuntime> er_;
+  mutable std::atomic<Day> min_recheck_day_{kOpenValidEnd};
 };
+
+template <typename R, typename Fn>
+R Store::WithSubjectLock(const std::string& external_id, LockManager::Mode mode, Fn&& fn) const {
+  const rocksdb::ReadOptions ro;
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    auto before = ResolveSubject(ro, external_id);
+    if (!before.ok()) return before.status();
+    LockManager::SubjectGuard subject_lock(locks_, before.value(), mode);
+    auto token = ResolveSubject(ro, external_id);
+    if (!token.ok()) return token.status();
+    if (token.value() == before.value()) return fn(token.value());
+  }
+  return Status::Error("subject mapping changed; retries exhausted");
+}
 
 }  // namespace forgetlsm
