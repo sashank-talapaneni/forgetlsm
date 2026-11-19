@@ -292,7 +292,7 @@ int main(int argc, char** argv) {
   o.cleanup = g.cleanup == "background" ? CleanupMode::kBackground : CleanupMode::kPrioritized;
   o.log_dir = g.log;
   o.cleanup_start_paused = g.hold_cleanup;
-  if (serve) {
+  if (serve || session) {
     o.filecheck_poll_ms = 1000;                      // A, B: poll once per second
     if (!sim) o.recheck_poll_ms = 1000;             // real clock: days pass by themselves
   }

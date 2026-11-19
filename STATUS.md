@@ -1,6 +1,11 @@
 # STATUS
-Phase: P7b IN PROGRESS (Prompt 15), STOPPED on two stop conditions: PostgreSQL not installed; demo step 9 conflicts with spec section 7 (ADR-20 item 4). make test 261/261. Core NOT frozen yet.
+Phase: P7b IN PROGRESS (Prompt 15), STOPPED: cleanup livelock at the 10k pilot (ADR-23) needs a team decision before the core freeze. make test 263/263 (catalogue test runs against PostgreSQL). Core NOT frozen.
 Standing working rules are in CLAUDE.md "Working rules".
+
+## Prompt 15, second session (2026-11-19)
+- Done: ADR-21 (step 9 shows the cleanup job's own 0-hit check, then inspect-files with the note; evaluation section 2 reworded); demo.expected locked (scripts/demo_check.sh masks token hex and "timing" lines; `make demo` and ctest demo pass); PostgreSQL catalogue, 6 tables (analysis/schema.sql, analysis/load_catalogue.py, ctest catalogue; ADR-22); scripts/pilot.sh; session turns on serve's pollers.
+- STOPPED at the pilot: D at 10k subjects completes 1/500 erasures, because the file check over-reports range deletions (ADR-23). Options (a)/(b)/(c) are in ADR-23.
+- Remaining after the decision: fix plus test, rerun the pilot (1k/10k/100k), make tsan, fresh-clone ci.sh, record the freeze; then Prompts 16-17.
 
 ## Prompt 15 so far (2026-11-19)
 - Done: `forgetlsm session` (ADR-20), `cleanup pause|run`; scripts/demo.sh runs all ten steps in two engine sessions (restart at step 7) in about 0.4 s; `make demo` runs it. Steps 1-8 and 10 match evaluation section 2; step 4 lists both blockers (CGPA until 2027-06-30, advisory note until 2027-03-31; recheck_day 2027-06-30).

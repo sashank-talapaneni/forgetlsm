@@ -234,3 +234,33 @@ The engine is unchanged; inspect_files follows spec section 7 ("meaningful only 
 - the demo prints the cleanup job's own check from its CLEANUP_COMPLETED log event (hits 0, files and entries scanned, external_id_checked);
 - inspect-files after COMPLETED reports WAL_HITS 1, with a one-line note that this hit is the COMPLETED state record itself (its Q entry holds the token), which the spec allows.
 This closes ADR-20 item 4.
+
+## ADR-22: PostgreSQL results catalogue (P7b, Prompt 15)
+1. Six tables (overview C13) in analysis/schema.sql. Ids are serial; uniqueness is by natural keys.
+   - experiment(experiment_id, question, varies, measures, configs): E1-E6 from evaluation section 3, plus PILOT.
+   - configuration(configuration_id, name, encrypt, cleanup, cleanup_budget, coalesce, cleanup_deadline_s, filecheck_poll_ms), unique by the swept factors.
+   - environment(environment_id, fingerprint, then every manifest field from the CPU to the pinned RocksDB options as jsonb): one row per distinct manifest; fingerprint = SHA-256 of those fields.
+   - run(run_id, run_label, experiment_id, configuration_id, environment_id, trace and seed, threads, start_day, tmax_s, page_cache_dropped, operation and request counts, validity, durations, verify_log, deepest_level_with_files, loaded_at).
+   - erasure_timeline(run_id, seq, request_id as text, state, t_request .. t_clean, censored).
+   - metric(run_id, window, op, name, value, unit).
+2. analysis/load_catalogue.py uses only the standard library and pipes SQL into psql (ON_ERROR_STOP, one transaction), so there is no new Python dependency. --init creates the schema; reloading a run label replaces that run; --schema chooses the namespace (the test uses a throwaway schema).
+3. Metrics follow evaluation section 5, computed from the measured phase only. fl_bench's summary.json now records phase_start_us per phase.
+   - Per op and window (all, baseline, burst, after): count, median, p95, p99, by nearest rank.
+   - Run level: logical bytes, flush, compaction and WAL bytes, write amplification, block / access-removal / managed-file latency medians "of completed", completion fraction, throughput (only when every request completed), and deadline-miss fraction (C, D).
+   - Space amplification needs the burst-start sample deferred to P9 (ADR-18 item 5).
+4. tests/e2e/catalogue.sh (ctest catalogue) loads B and D small runs and checks every table. It exits 77 (ctest SKIP) when psql cannot reach the forgetlsm database, so a machine without PostgreSQL still passes the suite.
+
+## ADR-23: Pilot results and an open cleanup defect (P7b, Prompt 15; OPEN, needs a team decision)
+Pilot, configuration D, default workload (scripts/pilot.sh, results/pilot/):
+- 1,000 subjects: 232,776 operations, replay 13.0 s, 50/50 requests COMPLETED, deepest level L2.
+- 10,000 subjects: 341,265 operations, replay 48.4 s, only 1/500 COMPLETED by T_max (10 min), deepest level L2, valid run (no unexpected status). Wall time 649 s.
+- 100,000 subjects: not run; blocked on the defect below.
+Defect: the C/D cleanup livelocks when many subjects are tombstoned at once.
+- In the 10k run's audit log, 2,358 of 2,359 CLEANUP_CHECK_FAILED events are SST_HITS with detail "range deletion in <file>".
+- Reopening the kept database with no traffic and letting recovery run every job for 10 minutes gave 8,299 more failed checks (attempt counts above 570) and still 1 COMPLETED.
+- Cause in the check: ADR-14 item 3 counts any SST with num_range_deletions > 0 whose key range overlaps the subject as a hit, because the pinned RocksDB's public API (SstFileReader) does not expose range-tombstone endpoints. Spec section 7 asks for endpoint precision ("a range-deletion endpoint inside a cleanup range counts as a hit"). With hundreds of tombstones in flight, the files keep holding range deletions of other subjects (why the per-subject kForce compactions do not clear them is not yet understood), so the check never passes.
+- It did not show up in T11-T20 (one or a few subjects) or in the 1k pilot (50 requests).
+Decision needed before the core freeze (src/engine changes):
+- (a) After a range-deletion hit, compact the flagged file's whole key range;
+- (b) determine tombstone endpoints precisely, by reading the SST's range-deletion block through RocksDB internals or another method;
+- (c) investigate first why bottommost kForce compactions keep other subjects' range tombstones.
