@@ -14,7 +14,7 @@
 |12|P6a|File check SST/WAL, background polling|T11-T13|
 |13|P6b|Stats export, fl_bench, trace generator, manifest, T17, snapshot floor (ADR-17, ADR-18)|Gate 3 (passed 2026-11-19)|
 |14|P7a|Full CLI + serve protocol (docs/protocol.md), describe_subject, cleanup_start_paused (ADR-19)|CLI e2e (passed 2026-11-19)|
-|15|P7b|demo.sh, demo.expected, PostgreSQL schema/loader, pilot runs|Core freeze Do not lock demo.expected until demo step 4 lists every blocker, matching the engine output (on 2027-03-15 that includes the advisory note, retention_until 2027-03-31; ADR-17 item 2).|
+|15|P7b|demo.sh, demo.expected, PostgreSQL schema/loader, pilot runs (IN PROGRESS 2026-11-19: session mode + demo.sh done; blocked on the PostgreSQL install and the step 9 decision, ADR-20)|Core freeze Do not lock demo.expected until demo step 4 lists every blocker, matching the engine output (on 2027-03-15 that includes the advisory note, retention_until 2027-03-31; ADR-17 item 2).|
 |16|P8a|FastAPI bridge + API tests|API tests|
 |17|P8b|React/Vite foundation, strata backdrop, Timeline screen|Vitest + live check|
 |18|P8c|Erasure panel, hash-chain strip, presenter mode|Playwright run of 10 steps|
