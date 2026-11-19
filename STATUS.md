@@ -1,6 +1,14 @@
 # STATUS
-Phase: P7a DONE (Prompt 14: full CLI + serve, docs/protocol.md). make test 261/261. Next = Prompt 15 (P7b) - BLOCKED on PostgreSQL (not installed; needs sudo apt). demo.sh/demo.expected can proceed; the loader cannot be run.
+Phase: P7b IN PROGRESS (Prompt 15), STOPPED on two stop conditions: PostgreSQL not installed; demo step 9 conflicts with spec section 7 (ADR-20 item 4). make test 261/261. Core NOT frozen yet.
 Standing working rules are in CLAUDE.md "Working rules".
+
+## Prompt 15 so far (2026-11-19)
+- Done: `forgetlsm session` (ADR-20), `cleanup pause|run`; scripts/demo.sh runs all ten steps in two engine sessions (restart at step 7) in about 0.4 s; `make demo` runs it. Steps 1-8 and 10 match evaluation section 2; step 4 lists both blockers (CGPA until 2027-06-30, advisory note until 2027-03-31; recheck_day 2027-06-30).
+- Blocked:
+  1. PostgreSQL: no binaries, no service. Installing needs sudo (`sudo apt install postgresql`), so the schema and loader wait.
+  2. Demo step 9: after COMPLETED, inspect-files reports WAL_HITS 1 (the COMPLETED Q write holds the token). Spec section 7 says that is expected; evaluation section 2 expects 0. Options are in the report; demo.expected is not locked.
+- Not started: demo.expected, scripts/demo_check.sh (masks token hex and "timing" lines), pilot runs (D at 1k/10k/100k subjects), run-all script, core freeze, tsan and the fresh-clone gate.
+- Try by hand: `make demo`
 
 ## How Prompt 14 ended (2026-11-19)
 - src/cli/commands.{h,cpp} (shared executor), src/cli/main.cpp (CLI + serve), docs/protocol.md, ADR-19.
