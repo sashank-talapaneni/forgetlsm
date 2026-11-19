@@ -99,6 +99,7 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
   // Spec section 6 recovery, before any operation is accepted.
   s->er_ = std::make_unique<ErasureRuntime>();
   s->cr_ = std::make_unique<CleanupRuntime>();
+  s->cr_->paused = options.cleanup_start_paused;
   if (!options.log_dir.empty()) {
     auto log = AuditLog::Open(options.log_dir);
     if (!log.ok()) return log.status();
@@ -799,6 +800,55 @@ Result<std::vector<Version>> Store::history(const std::string& external_id,
 }
 
 // -------------------------------------------------------------- inspection ----
+
+Result<SubjectInfo> Store::describe_subject(const std::string& external_id) const {
+  NoteOperation();
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    auto before = ResolveSubject(rocksdb::ReadOptions(), external_id);
+    if (!before.ok()) return before.status();
+    LockManager::SubjectGuard subject_lock(locks_, before.value(), LockManager::Mode::kShared);
+    SnapshotGuard snap(db_->raw());
+    auto token = ResolveSubject(snap.ro(), external_id);
+    if (!token.ok()) return token.status();
+    if (token.value() != before.value()) continue;
+    Status state = check_subject_state(snap.ro(), external_id, token.value(), Access::kRead);
+    if (!state.ok()) return state;
+    SubjectInfo info;
+    info.token = token.value();
+    auto scan = [&](const keys::KeyRange& r, const std::function<Status(std::string_view, std::string_view)>& fn) {
+      rocksdb::ReadOptions ro = snap.ro();
+      rocksdb::Slice upper(r.end);
+      ro.iterate_upper_bound = &upper;
+      std::unique_ptr<rocksdb::Iterator> it(db_->raw()->NewIterator(ro, db_->policy_state()));
+      for (it->Seek(r.start); it->Valid(); it->Next()) {
+        Status st = fn(std::string_view(it->key().data(), it->key().size()),
+                       std::string_view(it->value().data(), it->value().size()));
+        if (!st.ok()) return st;
+      }
+      return it->status().ok() ? Status::Ok() : FromRocks(it->status(), "describe_subject scan");
+    };
+    Status st = scan(keys::RetentionRange(info.token), [&](std::string_view k, std::string_view v) -> Status {
+      auto rk = keys::DecodeRetentionKey(k);
+      auto rv = values::DecodeRetentionValue(v);
+      if (!rk.ok()) return rk.status();
+      if (!rv.ok()) return rv.status();
+      info.records.push_back({rk.value().record_id, rv.value().retention_until, rv.value().policy_class});
+      return Status::Ok();
+    });
+    if (!st.ok()) return st;
+    st = scan(keys::HoldRange(info.token), [&](std::string_view k, std::string_view v) -> Status {
+      auto hk = keys::DecodeHoldKey(k);
+      auto hv = values::DecodeHoldValue(v);
+      if (!hk.ok()) return hk.status();
+      if (!hv.ok()) return hv.status();
+      info.holds.emplace_back(hk.value().hold_id, hv.value());
+      return Status::Ok();
+    });
+    if (!st.ok()) return st;
+    return info;
+  }
+  return Status::Error("subject mapping changed during read; retries exhausted");
+}
 
 Result<std::vector<Store::SubjectDump>> Store::DumpAll() const {
   SnapshotGuard snap(db_->raw());

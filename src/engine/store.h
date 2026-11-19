@@ -107,6 +107,21 @@ struct StoreOptions {
   // Must be outside the database directory. Empty = no audit log (unit tests only; the
   // CLI and fl_bench always pass --log).
   std::string log_dir;
+  // The cleanup scheduler starts paused (jobs queue, none starts) until
+  // SetCleanupPaused(false). The CLI's --hold-cleanup and serve's cleanup_pause (ADR-19).
+  bool cleanup_start_paused = false;
+};
+
+// describe_subject result (ADR-19): what a console needs to draw a subject. Read-only.
+struct SubjectInfo {
+  keys::Token token{};
+  struct Record {
+    std::uint64_t record_id = 0;
+    Day retention_until = 0;
+    std::uint8_t policy_class = 0;
+  };
+  std::vector<Record> records;                            // R entries, record_id order
+  std::vector<std::pair<std::int64_t, values::HoldValue>> holds;  // H entries, hold_id order
 };
 
 // Counters of the cleanup scheduler (tests T19/T20, fl_bench statistics).
@@ -252,6 +267,10 @@ class Store {
                                                std::uint64_t record_id, Day v, TxTime k) const;
   Result<std::vector<Version>> history(const std::string& external_id,
                                        std::uint64_t record_id) const;
+
+  // The subject's token, records (with retention) and holds, under the shared subject lock
+  // and one snapshot. NOT_FOUND for an unknown subject, ERASED from ACCESS_BLOCKED on.
+  Result<SubjectInfo> describe_subject(const std::string& external_id) const;
 
   // ---- inspection for tests and checkers (one snapshot) ----
   struct SubjectDump {
