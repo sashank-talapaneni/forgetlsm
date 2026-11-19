@@ -50,8 +50,7 @@ ci:
 	scripts/ci.sh
 
 demo: build
-	scripts/demo.sh
-	@exit 1
+	scripts/demo_check.sh
 
 clean:
 	rm -rf $(BUILD_DIR) build-tsan

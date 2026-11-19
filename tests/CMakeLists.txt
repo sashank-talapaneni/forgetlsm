@@ -86,3 +86,7 @@ set_tests_properties(fl_bench_small PROPERTIES TIMEOUT 300)
 # P7a: the full CLI and the serve protocol (docs/protocol.md).
 add_test(NAME cli_e2e COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/cli_e2e.sh" "$<TARGET_FILE:forgetlsm>")
 set_tests_properties(cli_e2e PROPERTIES TIMEOUT 300)
+
+# P7b: the ten-step demo against the locked tests/e2e/demo.expected (core freeze).
+add_test(NAME demo COMMAND bash "${CMAKE_SOURCE_DIR}/scripts/demo_check.sh" --bin "$<TARGET_FILE:forgetlsm>")
+set_tests_properties(demo PROPERTIES TIMEOUT 300)

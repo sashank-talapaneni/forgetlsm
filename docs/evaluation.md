@@ -34,7 +34,7 @@ This tab defines when the prototype is correct, what the demo shows, and exactly
 | 6 | Release the hold | AUTHORIZED, then ACCESS_BLOCKED within the same instant; erasure panel shows both timestamps |
 | 7 | Repeat the step 3 queries, then try a correction, then restart the engine and repeat the queries | ERASED for every query (the erasure was started with --stop-after block, so the tombstone has not run); the correction returns SUBJECT_ERASING; unchanged after the restart |
 | 8 | Compare the key directory listing taken at demo step 4 with a listing now | Run erase resume first; key file present, then gone (KEY_REMOVED) |
-| 9 | Run inspect-files, let the scheduler run the cleanup job, run inspect-files again | Hits drop from a positive number to 0; state COMPLETED; the panel prints access-removal latency and managed-file erasure latency |
+| 9 | Run inspect-files, let the scheduler run the cleanup job, show the cleanup job's own file check from its CLEANUP_COMPLETED event, then run inspect-files again | Hits drop from a positive number (before cleanup) to 0 in the cleanup job's own check; state COMPLETED; inspect-files after COMPLETED may report WAL hits, because the request's own Q, X and M entries legitimately contain the token (Design spec section 7), and an on-screen note says so; the panel prints access-removal latency and managed-file erasure latency (ADR-21) |
 | 10 | Run verify-log; flip one byte in the log file; run verify-log again | OK, then HASH_MISMATCH at the edited event's seq |
 ## 3. Experiments
 Four configurations run the same binary, trace, engine options and hardware. They differ only by two flags (D19).

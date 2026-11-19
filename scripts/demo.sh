@@ -54,7 +54,7 @@ fl() { echo "\$ forgetlsm $*"; send "$@"; }
 flj() {
   local var="$1" expr="$2"; shift 2
   send --json "$@" > "$W/.reply"
-  printf -v "$var" '%s' "$(head -1 "$W/.reply" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval("d"+sys.argv[1]))' "$expr")"
+  printf -v "$var" '%s' "$(head -1 "$W/.reply" | python3 -c 'import json,sys; d=json.load(sys.stdin); v=eval("d"+sys.argv[1]); print(v if isinstance(v, str) else json.dumps(v))' "$expr")"
 }
 step() { echo; echo "== Step $1: $2"; }
 keys_listing() { (cd "$W/keys" && ls -1 2>/dev/null) | sed 's/^/  key file /'; [[ -z "$(ls -A "$W/keys" 2>/dev/null)" ]] && echo "  (no key files)"; return 0; }
@@ -130,7 +130,18 @@ step 9 "inspect-files, let the scheduler run the cleanup job, inspect-files agai
 fl inspect-files "$TOKEN"
 fl cleanup run
 fl erase status "$REQ"
+echo "The cleanup job's own file check, from its CLEANUP_COMPLETED event in the audit log (ADR-21):"
+flj CHECK '["result"]["events"]' log events
+python3 -c '
+import json, sys
+for e in json.loads(sys.argv[1]):
+    if e.get("event_type") == "CLEANUP_COMPLETED":
+        d = e["details"]
+        print("  CLEANUP_COMPLETED seq %d: hits %s  files_scanned %s  entries_scanned %s  external_id_checked %s"
+              % (e["seq"], d["hits"], d["files_scanned"], d["entries_scanned"], str(d["external_id_checked"]).lower()))
+' "$CHECK"
 fl inspect-files "$TOKEN"
+echo "Note: after COMPLETED the 1 write-ahead-log hit is the COMPLETED state record itself (its Q entry holds the token), which spec section 7 allows."
 fl token-status "$TOKEN"
 echo "access-removal latency = authorized -> key removed; managed-file erasure latency = authorized -> file check"
 echo "passed. Both include the stop-after pause of steps 6-8 here; the timing lines above give each segment."

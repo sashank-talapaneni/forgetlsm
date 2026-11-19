@@ -226,3 +226,11 @@ Status: accepted (Working rule 1).
 2. Why: every separate CLI invocation reopens RocksDB, and each open flushes the recovered WAL into a new L0 file (pinned options). About 25 invocations into the demo, automatic L0 compaction had already applied the step 5 range tombstone, so step 9's first inspect-files found 0 hits before the cleanup job ran. With sessions, steps 1-6 run in one engine process; step 7 stops the engine and starts a second one (the restart is real and visible); steps 7-10 run in the second.
 3. Step 9 uses `cleanup pause` before `erase resume` (step 8), then inspect-files (SST_HITS, positive), then `cleanup run`. The timing lines in erase status then come from the same process: authorized->blocked (step 6), blocked->key_removed, and tombstoned->clean.
 4. OPEN, needs a team decision: step 9's second inspect-files. Evaluation section 2 expects 0 hits after COMPLETED. Spec section 7 says inspect_files "is meaningful only before COMPLETED: afterwards the Q, X and M entries legitimately contain the token, so WAL hits can be non-zero". The engine follows the spec: after COMPLETED it reports WAL_HITS 1, the COMPLETED Q write. demo.expected is not locked until this is decided.
+
+## ADR-21: Demo step 9 after COMPLETED (P7b, Prompt 15; decided by the team, Option A)
+The engine is unchanged; inspect_files follows spec section 7 ("meaningful only before COMPLETED"). Demo step 9 now does the following, and evaluation section 2 step 9 is reworded to match:
+- inspect-files before cleanup shows positive hits (SST_HITS);
+- `cleanup run`, then erase status shows COMPLETED;
+- the demo prints the cleanup job's own check from its CLEANUP_COMPLETED log event (hits 0, files and entries scanned, external_id_checked);
+- inspect-files after COMPLETED reports WAL_HITS 1, with a one-line note that this hit is the COMPLETED state record itself (its Q entry holds the token), which the spec allows.
+This closes ADR-20 item 4.

@@ -1,0 +1,171 @@
+ForgetLSM demo: configuration D (encryption on, prioritized cleanup), simulated clock, subject S000001
+-- engine started (forgetlsm session) --
+
+== Step 1: Clock 2027-01-01. Insert the CGPA record (9.2) and the advisory-note record
+$ forgetlsm clock show
+today 2027-01-01 (simulated)
+$ forgetlsm insert --ext S000001 --valid-from 2027-01-01 --retention-until 2027-06-30 --policy-class 0 --payload {"field":"cgpa","value":9.2}
+OK record_id 460482969600000000
+$ forgetlsm insert --ext S000001 --valid-from 2027-01-01 --retention-until 2027-03-31 --policy-class 0 --payload {"field":"advisory_note","text":"meet the programme advisor"}
+OK record_id 460482969600000256
+CGPA record 460482969600000000, advisory-note record 460482969600000256
+$ forgetlsm read --mode history --ext S000001 --record 460482969600000000
+1 version(s)
+version 460482969600000000  valid [2027-01-01, open)  tx [2027-01-01T00:00:00.000000Z, open)  payload {"field":"cgpa","value":9.2}
+
+== Step 2: Advance to 2027-03-10. Correct CGPA to 9.5 effective 2027-03-01
+$ forgetlsm clock advance --to 2027-03-10
+OK today 2027-03-10
+$ forgetlsm correct --ext S000001 --record 460482969600000000 --valid-from 2027-03-01 --payload {"field":"cgpa","value":9.5}
+OK 2 new version(s): 461987020800000000 461987020800000001
+$ forgetlsm read --mode history --ext S000001 --record 460482969600000000
+3 version(s)
+version 460482969600000000  valid [2027-01-01, open)  tx [2027-01-01T00:00:00.000000Z, 2027-03-10T00:00:00.000000Z)  payload {"field":"cgpa","value":9.2}
+version 461987020800000000  valid [2027-01-01, 2027-03-01)  tx [2027-03-10T00:00:00.000000Z, open)  payload {"field":"cgpa","value":9.2}
+version 461987020800000001  valid [2027-03-01, open)  tx [2027-03-10T00:00:00.000000Z, open)  payload {"field":"cgpa","value":9.5}
+
+== Step 3: Query (v 2027-03-05, k 2027-03-06), then (v 2027-03-05, k 2027-03-11)
+$ forgetlsm read --mode bitemporal --ext S000001 --record 460482969600000000 --v 2027-03-05 --k 2027-03-06
+1 version(s)
+version 460482969600000000  valid [2027-01-01, open)  tx [2027-01-01T00:00:00.000000Z, 2027-03-10T00:00:00.000000Z)  payload {"field":"cgpa","value":9.2}
+$ forgetlsm read --mode bitemporal --ext S000001 --record 460482969600000000 --v 2027-03-05 --k 2027-03-11
+1 version(s)
+version 461987020800000001  valid [2027-03-01, open)  tx [2027-03-10T00:00:00.000000Z, open)  payload {"field":"cgpa","value":9.5}
+
+== Step 4: Advance to 2027-03-15. Request erasure (stop after the block, ADR-1)
+$ forgetlsm clock advance --to 2027-03-15
+OK today 2027-03-15
+$ forgetlsm erase request S000001 --stop-after block
+OK request_id 1805068800000000
+$ forgetlsm erase status 1805068800000000
+request 1805068800000000  state POSTPONED
+token <TOKEN>
+blocker RETENTION_ACTIVE on record 460482969600000000 (retention_until 2027-06-30)
+blocker RETENTION_ACTIVE on record 460482969600000256 (retention_until 2027-03-31)
+recheck_day 2027-06-30
+requested_at 2027-03-15T00:00:00.000000Z
+postponed_at 2027-03-15T00:00:00.000001Z
+attempt 0
+Every blocker on 2027-03-15: the CGPA record (retention_until 2027-06-30) and the advisory note (retention_until 2027-03-31); recheck_day is the later date.
+Key directory now:
+  key file <TOKEN>
+$ forgetlsm read --mode current --ext S000001 --record 460482969600000000
+version 461987020800000001  valid [2027-03-01, open)  tx [2027-03-10T00:00:00.000000Z, open)  payload {"field":"cgpa","value":9.5}
+
+== Step 5: Advance to 2027-06-01. Place a SUBJECT hold. Advance to 2027-07-01
+$ forgetlsm clock advance --to 2027-06-01
+OK today 2027-06-01
+$ forgetlsm hold place --ext S000001 --scope SUBJECT
+OK hold_id 1811808000000000
+$ forgetlsm clock advance --to 2027-07-01
+OK today 2027-07-01
+$ forgetlsm erase status 1805068800000000
+request 1805068800000000  state POSTPONED
+token <TOKEN>
+blocker HOLD_ACTIVE SUBJECT hold 1811808000000000
+requested_at 2027-03-15T00:00:00.000000Z
+postponed_at 2027-03-15T00:00:00.000001Z
+attempt 0
+
+== Step 6: Release the hold
+$ forgetlsm hold release 1811808000000000
+OK
+$ forgetlsm erase status 1805068800000000
+request 1805068800000000  state ACCESS_BLOCKED (paused: stop_after=block, run erase resume)
+token <TOKEN>
+requested_at 2027-03-15T00:00:00.000000Z
+postponed_at 2027-03-15T00:00:00.000001Z
+authorized_at 2027-07-01T00:00:00.000002Z
+blocked_at 2027-07-01T00:00:00.000003Z
+attempt 0
+timing <masked>
+
+== Step 7: Repeat the step 3 queries, try a correction, restart, repeat the queries
+$ forgetlsm read --mode bitemporal --ext S000001 --record 460482969600000000 --v 2027-03-05 --k 2027-03-06
+ERASED: subject S000001 is being erased (request 1805068800000000, ACCESS_BLOCKED)
+(exit 1)
+$ forgetlsm read --mode bitemporal --ext S000001 --record 460482969600000000 --v 2027-03-05 --k 2027-03-11
+ERASED: subject S000001 is being erased (request 1805068800000000, ACCESS_BLOCKED)
+(exit 1)
+$ forgetlsm correct --ext S000001 --record 460482969600000000 --valid-from 2027-07-01 --payload {"field":"cgpa","value":9.9}
+SUBJECT_ERASING: subject S000001 is being erased (request 1805068800000000, ACCESS_BLOCKED)
+(exit 1)
+-- engine stopped; engine restarted (recovery from disk) --
+$ forgetlsm read --mode bitemporal --ext S000001 --record 460482969600000000 --v 2027-03-05 --k 2027-03-06
+ERASED: subject S000001 is being erased (request 1805068800000000, ACCESS_BLOCKED)
+(exit 1)
+$ forgetlsm read --mode bitemporal --ext S000001 --record 460482969600000000 --v 2027-03-05 --k 2027-03-11
+ERASED: subject S000001 is being erased (request 1805068800000000, ACCESS_BLOCKED)
+(exit 1)
+$ forgetlsm erase status 1805068800000000
+request 1805068800000000  state ACCESS_BLOCKED (paused: stop_after=block, run erase resume)
+token <TOKEN>
+requested_at 2027-03-15T00:00:00.000000Z
+postponed_at 2027-03-15T00:00:00.000001Z
+authorized_at 2027-07-01T00:00:00.000002Z
+blocked_at 2027-07-01T00:00:00.000003Z
+attempt 0
+
+== Step 8: Resume the erasure; compare the key directory with step 4
+$ forgetlsm cleanup pause
+cleanup paused
+$ forgetlsm erase resume 1805068800000000
+OK
+$ forgetlsm erase status 1805068800000000
+request 1805068800000000  state CLEANUP_PENDING
+token <TOKEN>
+requested_at 2027-03-15T00:00:00.000000Z
+postponed_at 2027-03-15T00:00:00.000001Z
+authorized_at 2027-07-01T00:00:00.000002Z
+blocked_at 2027-07-01T00:00:00.000003Z
+key_removed_at 2027-07-01T00:00:00.000005Z
+tombstoned_at 2027-07-01T00:00:00.000006Z
+attempt 0
+timing <masked>
+Key directory at step 4:
+  key file <TOKEN>
+Key directory now:
+  (no key files)
+$ forgetlsm read --mode current --ext S000001 --record 460482969600000000
+NOT_FOUND: unknown subject
+(exit 1)
+$ forgetlsm token-status <TOKEN>
+ERASED request 1805068800000000 state CLEANUP_PENDING erased_at 2027-07-01T00:00:00.000006Z versions_erased 4
+
+== Step 9: inspect-files, let the scheduler run the cleanup job, inspect-files again
+$ forgetlsm inspect-files <TOKEN>
+SST_HITS  hits 2  files_scanned 1  entries_scanned 2  external_id checked
+$ forgetlsm cleanup run
+cleanup running
+$ forgetlsm erase status 1805068800000000
+request 1805068800000000  state COMPLETED
+token <TOKEN>
+requested_at 2027-03-15T00:00:00.000000Z
+postponed_at 2027-03-15T00:00:00.000001Z
+authorized_at 2027-07-01T00:00:00.000002Z
+blocked_at 2027-07-01T00:00:00.000003Z
+key_removed_at 2027-07-01T00:00:00.000005Z
+tombstoned_at 2027-07-01T00:00:00.000006Z
+completed_at 2027-07-01T00:00:00.000007Z
+attempt 0
+timing <masked>
+timing <masked>
+The cleanup job's own file check, from its CLEANUP_COMPLETED event in the audit log (ADR-21):
+  CLEANUP_COMPLETED seq 12: hits 0  files_scanned 1  entries_scanned 0  external_id_checked true
+$ forgetlsm inspect-files <TOKEN>
+WAL_HITS  hits 1  files_scanned 2  entries_scanned 0  external_id checked
+Note: after COMPLETED the 1 write-ahead-log hit is the COMPLETED state record itself (its Q entry holds the token), which spec section 7 allows.
+$ forgetlsm token-status <TOKEN>
+ERASED request 1805068800000000 state COMPLETED erased_at 2027-07-01T00:00:00.000006Z versions_erased 4
+access-removal latency = authorized -> key removed; managed-file erasure latency = authorized -> file check
+passed. Both include the stop-after pause of steps 6-8 here; the timing lines above give each segment.
+
+== Step 10: verify-log; flip one byte in the log; verify-log again
+$ forgetlsm verify-log
+OK (12 events, chain and checkpoint match)
+flipped one byte of the ACCESS_BLOCKED event (seq 7) in log/audit.jsonl
+$ forgetlsm verify-log
+HASH_MISMATCH at seq 7 (event edited)
+(exit 1)
+
+Demo finished.
