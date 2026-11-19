@@ -224,6 +224,17 @@ class Store {
   // Last file-check result of a request's cleanup job, if one ran in this process.
   std::optional<FileCheckResult> last_file_check(std::int64_t request_id) const;
 
+  // ---- statistics (Evaluation sections 4-5, ADR-18) ----
+  // steady_clock microseconds (since the steady clock's epoch) at which each state commit of
+  // a request returned, first occurrence per state; memory only, this process only.
+  std::map<values::RequestState, std::int64_t> erasure_milestones(std::int64_t request_id) const;
+  // Logical bytes written: encoded version key + plaintext payload of every successful
+  // insert_record and correct (the caller's new version only, not the split remainders).
+  std::uint64_t logical_bytes_written() const { return logical_bytes_.load(); }
+  // The engine statistics JSON (one object, keys sorted): RocksDB tickers, per-CF LSM
+  // shape, files in the DB directory by type, cleanup stats, logical bytes, audit errors.
+  std::string StatisticsJson() const;
+
 #ifdef FL_FAILPOINTS
   // TEST ONLY (compiled with FL_FAILPOINTS, never in Release builds): writes the subject's
   // X entry under its exclusive lock, standing in for erasure step 3 until Prompt 7.
@@ -378,6 +389,7 @@ class Store {
   std::unique_ptr<AuditLog> audit_;
   std::uint64_t open_seq_ = 0;  // latest sequence number at open: older snapshots cannot exist
   mutable std::atomic<std::uint64_t> audit_errors_{0};
+  std::atomic<std::uint64_t> logical_bytes_{0};
 
   // Every lock of the store (lock_manager.h has the lock order).
   mutable LockManager locks_;
@@ -397,6 +409,8 @@ class Store {
     std::map<std::int64_t, std::string> external_ids;
     // Sequence number of each request's block commit (step 3), memory only (ADR-17).
     std::map<std::int64_t, std::uint64_t> block_seq;
+    // steady_clock us of each state commit (ADR-18).
+    std::map<std::int64_t, std::map<values::RequestState, std::int64_t>> milestones;
     bool busy = false, stop = false, dead = false, timer_kick = false;
     std::thread worker, timer;
   };

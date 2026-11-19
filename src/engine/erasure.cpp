@@ -133,6 +133,12 @@ Result<TxTime> Store::CommitRequest(std::int64_t request_id, RequestValue& q, bo
   if (!s.ok()) return FromRocks(s, "erasure state write");
   // Every write goes through the commit mutex, so the latest sequence number is this batch's.
   if (seq_out) *seq_out = db_->raw()->GetLatestSequenceNumber();
+  const std::int64_t now_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count();
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    er_->milestones[id].emplace(q.state, now_us);  // first occurrence per state
+  }
   return t;
 }
 

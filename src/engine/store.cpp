@@ -408,6 +408,7 @@ Result<std::uint64_t> Store::insert_record(const std::string& external_id, Day v
   FL_FAILPOINT("insert.after_build", t);
   rocksdb::Status s = db_->raw()->Write(db_->ordinary_write(), &batch);
   if (!s.ok()) return FromRocks(s, "insert_record write");
+  logical_bytes_ += vkey.value().size() + payload.size();
   FL_FAILPOINT("insert.after_write", t);
   // Recheck trigger (spec section 5): a new record can add a blocker.
   if (!new_subject) RecheckSubject(token);
@@ -551,6 +552,7 @@ Result<std::vector<std::uint64_t>> Store::CorrectLocked(const std::string& exter
   FL_FAILPOINT("correct.after_build", t);
   rs = db_->raw()->Write(db_->ordinary_write(), &batch);
   if (!rs.ok()) return FromRocks(rs, "correct write");
+  logical_bytes_ += keys::kVersionKeySize + payload.size();
   FL_FAILPOINT("correct.after_write", t);
   return new_ids;
 }
