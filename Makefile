@@ -7,7 +7,7 @@ FL_JOBS ?= 3
 export FL_JOBS
 GENERATOR := $(shell command -v ninja >/dev/null 2>&1 && echo Ninja || echo "Unix Makefiles")
 
-.PHONY: all build test t1-full t4-full tsan ci demo clean distclean rocksdb
+.PHONY: all build test t1-full t4-full tsan ci demo clean distclean rocksdb ui-install ui-build ui-test ui-screens
 
 all: build
 
@@ -58,3 +58,23 @@ clean:
 # Also removes the RocksDB checkout and build (refetch takes a few minutes).
 distclean: clean
 	rm -rf third_party/rocksdb
+
+# ---- console UI (P8b, docs/ui.md). Packages live only in ui/node_modules. ----
+ui-install:
+	cd ui && npm ci
+
+ui/node_modules:
+	cd ui && npm ci
+
+# Type check + production build into ui/dist.
+ui-build: ui/node_modules
+	cd ui && nice -n 10 npm run build
+
+# Vitest component tests.
+ui-test: ui/node_modules
+	cd ui && nice -n 10 npx vitest run
+
+# Screenshots of every screen into docs/screens/ against a live bridge + engine.
+ui-screens: build ui/node_modules
+	cd ui && (test -d .browsers || PLAYWRIGHT_BROWSERS_PATH=$$PWD/.browsers npx playwright install chromium) && scripts/screens.sh
+

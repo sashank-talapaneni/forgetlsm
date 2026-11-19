@@ -1,10 +1,22 @@
 # STATUS
-Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (Prompt 16, bridge) done. Next: Prompt 17 (React foundation + Timeline).
+Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge) and P8b (console foundation + Timeline, Prompt 17) done. Next: Prompt 18.
 Standing working rules are in CLAUDE.md "Working rules".
 
 ## CORE FREEZE (2026-11-20, commit 9197817)
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
+
+## Prompt 17 (P8b, 2026-11-20): console foundation + Timeline (ADR-25)
+- ui/ (React 18, TypeScript, Vite; packages only in ui/): app shell (header, left navigation, status bar with simulated day and connection), Timeline screen (bitemporal grid per record, superseded versions hatched, half-open edges, as-of read through GET /api/query with engine-chosen highlight, red panel for ERASED / erased NOT_FOUND, amber banner for POSTPONED), placeholders for Records, Erasure, Audit chain, Results, Demo.
+- Tests: 25 Vitest (as-of validation, geometry, grid drawing); ctest `ui` runs them plus the production build (skips without ui/node_modules). Deliberate failures: inclusive valid end -> 2 failed; no calendar check -> 4 failed.
+- Bridge fix: uvicorn needed the websockets package for WS /api/events (ADR-24 item 8, test_live_server.py). No new endpoints; src/engine untouched.
+- Screenshots: docs/screens/ (13 PNGs at 1280 wide) via `make ui-screens`. How to run: docs/ui.md.
+- Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; `curl -s -XPOST localhost:8765/api/demo/1; curl -s -XPOST localhost:8765/api/demo/2`; open http://localhost:5173
+
+## Next 3 steps (Prompt 18, P8c)
+1. Records screen: validated forms (insert, correct, hold place/release, retention) with thin bridge endpoints + API tests + docs/protocol.md.
+2. Erasure panel (seven steps, blockers, key, file-check hits) and the audit hash-chain strip.
+3. Presenter mode (POST /api/demo/:n, Next/Restart/Exit, ArrowRight/Escape) and one Playwright run of the ten steps.
 
 ## Prompt 16 (P8a, 2026-11-20): FastAPI bridge (ADR-24)
 - bridge/forgetlsm_bridge/: engine.py (drives `forgetlsm session --json`), demo.py (the ten steps, same lines as demo.sh), validate.py (field-named error messages), app.py (endpoints), __main__.py.
@@ -13,7 +25,7 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Setup: `python3 -m venv bridge/.venv && bridge/.venv/bin/pip install -r bridge/requirements.txt`
 - Try by hand: `cd bridge && .venv/bin/python -m forgetlsm_bridge --port 8765` then `curl -s localhost:8765/api/state; curl -s -XPOST localhost:8765/api/demo/1`
 
-## Next 3 steps (Prompt 17, P8b)
+## Steps planned for Prompt 17 (done)
 1. ui/: React 18 + TypeScript + Vite, CSS tokens (strata palette, Plex fonts), API client + WebSocket hook, Vitest.
 2. Timeline screen: valid time x, transaction time y, version rectangles, v/k pickers with validation, from GET /api/query.
 3. Screenshots to docs/screens/ if a headless browser installs without sudo.

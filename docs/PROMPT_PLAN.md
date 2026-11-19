@@ -16,8 +16,8 @@
 |14|P7a|Full CLI + serve protocol (docs/protocol.md), describe_subject, cleanup_start_paused (ADR-19)|CLI e2e (passed 2026-11-19)|
 |15|P7b|demo.sh, demo.expected, PostgreSQL schema/loader, pilot runs (DONE: ADR-21-23; core frozen at 9197817)|Core freeze Do not lock demo.expected until demo step 4 lists every blocker, matching the engine output (on 2027-03-15 that includes the advisory note, retention_until 2027-03-31; ADR-17 item 2).|
 |16|P8a|FastAPI bridge + API tests (DONE: ADR-24, 17 API tests)|API tests|
-|17|P8b|React/Vite foundation, strata backdrop, Timeline screen|Vitest + live check|
-|18|P8c|Erasure panel, hash-chain strip, presenter mode|Playwright run of 10 steps|
+|17|P8b|React/Vite foundation (light projector theme, ADR-25), app shell, Timeline screen (DONE: 25 Vitest tests, build, screenshots in docs/screens/)|Vitest + live check|
+|18|P8c|Erasure panel, hash-chain strip, presenter mode; Records screen: validated forms for insert, correct, hold (place/release) and retention, with client-side validation plus the bridge's 400 messages shown next to each field, and the CLI command with its exact output after each action; thin bridge endpoints wrapping the matching forgetlsm session commands, each with a test and documented in docs/protocol.md (added at Prompt 17)|Playwright run of 10 steps; API tests per new endpoint|
 |19|P8d|Results screen, polish, projector size, reduced motion|Playwright|
 |20|P9a|run_all.sh, E1-E3|cells with 3 runs|
 |21|P9b|E4-E6, make_figures F1-F8, SQL tables|Gate 4|

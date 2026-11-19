@@ -102,3 +102,7 @@ set_tests_properties(cleanup_burst PROPERTIES TIMEOUT 600)
 # P8a: bridge API tests (pytest in bridge/.venv); SKIP when the venv is absent.
 add_test(NAME bridge COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/bridge.sh" "$<TARGET_FILE:forgetlsm>" "${CMAKE_SOURCE_DIR}")
 set_tests_properties(bridge PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
+# P8b: console UI tests and production build; SKIP when ui/node_modules is absent.
+add_test(NAME ui COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/e2e/ui.sh" "${CMAKE_SOURCE_DIR}")
+set_tests_properties(ui PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
