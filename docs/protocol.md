@@ -117,3 +117,25 @@ Start: `bridge/.venv/bin/python -m forgetlsm_bridge [--port 8765] [--workdir bri
 | GET /api/results/{E1..E6, PILOT} | | `{"experiment", "measured": true, "runs": [{"run", "summary", "files"}]}` |
 
 Errors: 400 `{"error": {"code": "INVALID_INPUT", "field", "message"}}`; 404 `NO_RESULTS`; 409 `DEMO_ORDER`; 503 `ENGINE_UNAVAILABLE`. Engine statuses such as NOT_FOUND or ERASED are 200 replies with `ok: false`.
+
+### Endpoints added in Prompt 18 (ADR-27)
+
+Each wraps one `forgetlsm session` command and answers its reply (same shape as above). The bridge checks inputs first and answers 400 with the field it names; the engine still checks everything itself.
+
+| Method and path | Body or query | Session command | Answer |
+|---|---|---|---|
+| POST /api/records | `{"ext", "valid_from", "retention_until", "policy_class"?: 0\|1, "payload"}` | `insert --ext --valid-from --retention-until --policy-class --payload` | reply; `result.record_id` |
+| POST /api/records/{record_id}/correct | `{"ext", "valid_from", "valid_to"?, "payload"}` | `correct --ext --record --valid-from [--valid-to] --payload` | reply; `result.version_ids` |
+| PUT /api/records/{record_id}/retention | `{"ext", "retention_until"}` | `retention set --ext --record --retention-until` | reply |
+| POST /api/holds | `{"ext", "scope": "SUBJECT"\|"RECORD", "record_id"?}` | `hold place --ext --scope [--record]` | reply; `result.hold_id` |
+| DELETE /api/holds/{hold_id} | | `hold release HOLD_ID` | reply |
+| POST /api/erasure/{id}/resume | | `erase resume ID` | reply |
+| GET /api/token/{token} | | `token-status TOKEN` | reply; after the tombstone `result` has the erased marker: `status`, `request_id`, `state`, `erased_at`, `versions_erased` |
+| GET /api/audit | `after_seq`? | `log events [--after-seq]` | `{"events": [...], "command"}` |
+| POST /api/verify/tamper | `{"seq"?}` (default: the middle event) | `verify-log`, twice, in a separate one-shot process on a temporary copy | `{"copy", "events", "seq", "change", "before": reply, "after": reply, "real_log_sha256": {"before", "after"}}` |
+
+Input rules: dates are YYYY-MM-DD with a year from 1970. `valid_to` is optional and must be after `valid_from`, because `[valid_from, valid_to)` excludes its end and would otherwise be empty. The payload is a JSON object of at most 4096 characters. A RECORD hold needs `record_id`, and a SUBJECT hold takes none. A token is 32 hexadecimal characters.
+
+Tamper demo: the bridge pauses commands and copies `checkpoint/checkpoint`, then `log/audit.jsonl` and `sim_clock`, into a new temporary folder. It runs `forgetlsm --db TMP/db --keys TMP/keys --log TMP/log --clock sim verify-log` on the copy, changes the first digit of `real_time` in event `seq` of the copy, and verifies again. It then deletes the folder. The real log is only read; `real_log_sha256` shows it is unchanged. Both verify replies are also sent on WS /api/events as `command` messages with `"tamper": true`. Errors: 409 `NO_EVENTS` (empty log), 409 `CANNOT_EDIT`, 409 `LOG_BUSY`, 400 `seq`.
+
+Subjects: there is no GET /api/subjects. The session has no command that lists or counts subjects, so the endpoint would need a new engine operation (frozen; ADR-27 item 2).

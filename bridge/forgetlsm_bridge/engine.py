@@ -110,6 +110,11 @@ class Engine:
             self.start()
 
     @property
+    def command_lock(self):
+        """Held while a command runs; the tamper demo holds it while it copies the log."""
+        return self._lock
+
+    @property
     def running(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 

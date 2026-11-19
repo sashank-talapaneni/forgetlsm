@@ -12,6 +12,18 @@ and every reply carries the CLI command and the exact text the CLI prints.
   POST   /api/demo/{n}              run demo step n (1-10) in order; n = 0 restarts the demo
   WS     /api/events                one JSON message per command and per new audit event
   GET    /api/results/{experiment}  the measured runs under results/ (summary files only)
+
+Added in Prompt 18 (ADR-27), each a thin wrapper of one session command:
+  POST   /api/records                       insert
+  POST   /api/records/{record_id}/correct   correct
+  PUT    /api/records/{record_id}/retention retention set
+  POST   /api/holds                         hold place
+  DELETE /api/holds/{hold_id}               hold release
+  POST   /api/erasure/{request_id}/resume   erase resume
+  GET    /api/token/{token}                 token-status (the erased marker after the tombstone)
+  GET    /api/audit[?after_seq=]            log events (the chain strip)
+  POST   /api/verify/tamper  {"seq": n}     verify-log on a temporary copy with one byte changed;
+                                            the real log is never written (tamper.py)
 """
 from __future__ import annotations
 
@@ -26,6 +38,7 @@ from typing import Optional
 from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from . import tamper as T
 from . import validate as V
 from .demo import Demo, DemoOrderError, transcript
 from .engine import Engine, EngineConfig, EngineError, Reply
@@ -86,6 +99,21 @@ class Bridge:
             for e in r.result["events"]:
                 self.last_seq = max(self.last_seq, int(e["seq"]))
                 self.hub.publish({"type": "audit", "event": e})
+
+
+class _Paused:
+    """Holds the demo lock and the engine's command lock: no command runs while the log is copied."""
+
+    def __init__(self, b: "Bridge"):
+        self.b = b
+
+    def __enter__(self):
+        self.b.lock.acquire()
+        self.b.engine.command_lock.acquire()
+
+    def __exit__(self, *exc):
+        self.b.engine.command_lock.release()
+        self.b.lock.release()
 
 
 def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: float = 1.0,
@@ -201,6 +229,93 @@ def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: 
         r = b.run("verify-log")
         ev = b.run("log", "events")
         return {"verify": r.to_dict(), "events": ev.result["events"] if ev.ok else []}
+
+    # -- Prompt 18: records, holds, resume, token status, audit, tamper (ADR-27) ---------
+    def body_of(body) -> dict:
+        if not isinstance(body, dict):
+            raise V.InvalidInput("body", "The request body must be a JSON object.")
+        return body
+
+    @app.post("/api/records")
+    def record_insert(body: dict = Body(...)):
+        body = body_of(body)
+        ext = V.external_id(body.get("ext"))
+        start = V.day(body.get("valid_from"), "valid_from")
+        until = V.day(body.get("retention_until"), "retention_until")
+        pc = V.policy_class(body.get("policy_class"))
+        payload = V.payload(body.get("payload"))
+        return reply_response(b.run("insert", "--ext", ext, "--valid-from", start, "--retention-until", until,
+                                    "--policy-class", pc, "--payload", payload))
+
+    @app.post("/api/records/{record_id}/correct")
+    def record_correct(record_id: str, body: dict = Body(...)):
+        body = body_of(body)
+        rid = V.numeric_id(record_id, "record_id", "record ID")
+        ext = V.external_id(body.get("ext"))
+        start = V.day(body.get("valid_from"), "valid_from")
+        end = V.interval_end(start, body.get("valid_to"))
+        payload = V.payload(body.get("payload"))
+        words = ["correct", "--ext", ext, "--record", rid, "--valid-from", start]
+        if end:
+            words += ["--valid-to", end]
+        return reply_response(b.run(*words, "--payload", payload))
+
+    @app.put("/api/records/{record_id}/retention")
+    def record_retention(record_id: str, body: dict = Body(...)):
+        body = body_of(body)
+        rid = V.numeric_id(record_id, "record_id", "record ID")
+        ext = V.external_id(body.get("ext"))
+        until = V.day(body.get("retention_until"), "retention_until")
+        return reply_response(b.run("retention", "set", "--ext", ext, "--record", rid, "--retention-until", until))
+
+    @app.post("/api/holds")
+    def hold_place(body: dict = Body(...)):
+        body = body_of(body)
+        ext = V.external_id(body.get("ext"))
+        sc = V.scope(body.get("scope"))
+        rec = body.get("record_id")
+        words = ["hold", "place", "--ext", ext, "--scope", sc]
+        if sc == "RECORD":
+            words += ["--record", V.numeric_id(rec, "record_id", "record ID for a RECORD hold")]
+        elif rec not in (None, ""):
+            raise V.InvalidInput("record_id", "A SUBJECT hold covers every record: leave the record empty.")
+        return reply_response(b.run(*words))
+
+    @app.delete("/api/holds/{hold_id}")
+    def hold_release(hold_id: str):
+        return reply_response(b.run("hold", "release", V.numeric_id(hold_id, "hold_id", "hold ID")))
+
+    @app.post("/api/erasure/{request_id}/resume")
+    def erasure_resume(request_id: str):
+        return reply_response(b.run("erase", "resume", V.numeric_id(request_id, "request_id", "request ID")))
+
+    @app.get("/api/token/{token}")
+    def token_status(token: str):
+        return reply_response(b.run("token-status", V.token(token)))
+
+    @app.get("/api/audit")
+    def audit(after_seq: Optional[str] = None):
+        words = ["log", "events"]
+        if after_seq is not None:
+            words += ["--after-seq", str(V.seq(after_seq, "after_seq"))]
+        r = b.run(*words)
+        if not r.ok:
+            return reply_response(r)
+        return {"events": r.result["events"], "command": r.command}
+
+    @app.post("/api/verify/tamper")
+    def verify_tamper(body: dict = Body(default={})):
+        body = body_of(body or {})
+        seq = None if body.get("seq") in (None, "") else V.seq(body.get("seq"))
+        try:
+            out = T.run(config.binary, config.log, seq, prepare=lambda: _Paused(b))
+        except T.TamperError as e:
+            return _error(409, e.code, e.message)
+        except ValueError:
+            return _error(400, "INVALID_INPUT", "There is no event with that sequence number.", "seq")
+        for key in ("before", "after"):
+            b.hub.publish({"type": "command", "tamper": True, **out[key]})
+        return out
 
     @app.post("/api/demo/{n}")
     def demo(n: int):
