@@ -95,6 +95,27 @@ std::string Fingerprint(Store& store, const std::string& ext, std::uint64_t rid,
   return sealed.ciphertext.substr(0, 32);
 }
 
+// A, B: RocksDB's own flushes and compactions under continuing traffic; the engine only
+// polls the file check (one PollFileChecks round per 2,000 operations). New records of
+// existing subjects: every insert writes versions, V, S and R, so every cleaned column
+// family gets traffic. Returns the operations run (at most 3,000,000).
+std::uint64_t TrafficUntilCompleted(Store& s, std::int64_t id,
+                                    const std::vector<std::pair<std::string, std::uint64_t>>& others) {
+  const std::string pad(200, 'p');
+  std::uint64_t ops = 0;
+  while (s.erasure_status(id).value().q.state != RequestState::kCompleted && ops < 3'000'000) {
+    for (int i = 0; i < 2000; ++i, ++ops) {
+      const std::string& ext = others[ops % others.size()].first;
+      if (!s.insert_record(ext, kJan1, pad, kJan1 + static_cast<Day>(ops % 90), 0).ok()) {
+        ADD_FAILURE() << "traffic insert failed";
+        return ops;
+      }
+    }
+    (void)s.PollFileChecks();
+  }
+  return ops;
+}
+
 // ----------------------------------------------------------------- T11 ----
 
 TEST(T11, AfterCompletedNoManagedFileHoldsTheSubjectsFingerprint) {
@@ -126,21 +147,7 @@ TEST(T11, AfterCompletedNoManagedFileHoldsTheSubjectsFingerprint) {
     s.WaitForErasureIdle();
     std::uint64_t traffic_ops = 0;
     const auto t0 = std::chrono::steady_clock::now();
-    if (c.cleanup == CleanupMode::kBackground) {
-      // A, B: RocksDB's own flushes and compactions under continuing traffic; the engine
-      // only polls the file check (here: one PollFileChecks round per 2,000 operations).
-      const std::string pad(200, 'p');
-      while (s.erasure_status(id).value().q.state != RequestState::kCompleted && traffic_ops < 3'000'000) {
-        for (int i = 0; i < 2000; ++i, ++traffic_ops) {
-          // New records of existing subjects: every insert writes versions, V, S and R, so
-          // every cleaned column family gets traffic (corrections of a few records would
-          // grow their histories and slow down).
-          const std::string& ext = others[traffic_ops % others.size()].first;
-          ASSERT_TRUE(s.insert_record(ext, kJan1, pad, kJan1 + static_cast<Day>(traffic_ops % 90), 0).ok());
-        }
-        (void)s.PollFileChecks();
-      }
-    }
+    if (c.cleanup == CleanupMode::kBackground) traffic_ops = TrafficUntilCompleted(s, id, others);
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const ErasureStatus st = s.erasure_status(id).value();
     ASSERT_EQ(st.q.state, RequestState::kCompleted) << st.ToString();
@@ -330,6 +337,111 @@ TEST(T13, SteadyReadsStartedAfterTheBlockDoNotDelayCompletion) {
     EXPECT_GT(open_seen.load(), 0) << "snapshots were open while the check ran";
     std::printf("  T13 %s: %ld reads (snapshot open in %ld samples), COMPLETED %.2f s after resume\n", c.name,
                 reads.load(), open_seen.load(), secs);
+  }
+}
+
+// ----------------------------------------------------------------- T17 ----
+
+std::map<std::string, std::map<std::string, std::string>> DumpCfs(const std::string& path) {
+  std::map<std::string, std::map<std::string, std::string>> out;
+  std::vector<std::string> names;
+  EXPECT_TRUE(rocksdb::DB::ListColumnFamilies(rocksdb::DBOptions(), path, &names).ok());
+  std::vector<rocksdb::ColumnFamilyDescriptor> cfs;
+  for (const auto& n : names) cfs.emplace_back(n, rocksdb::ColumnFamilyOptions());
+  std::vector<rocksdb::ColumnFamilyHandle*> handles;
+  rocksdb::DB* db = nullptr;
+  EXPECT_TRUE(rocksdb::DB::OpenForReadOnly(rocksdb::DBOptions(), path, cfs, &handles, &db).ok());
+  if (db == nullptr) return out;
+  for (std::size_t i = 0; i < handles.size(); ++i) {
+    std::unique_ptr<rocksdb::Iterator> it(db->NewIterator(rocksdb::ReadOptions(), handles[i]));
+    for (it->SeekToFirst(); it->Valid(); it->Next()) out[names[i]][it->key().ToString()] = it->value().ToString();
+  }
+  for (auto* h : handles) db->DestroyColumnFamilyHandle(h);
+  delete db;
+  return out;
+}
+
+std::string BigEndian(std::uint64_t v) {
+  std::string b(8, '\0');
+  for (int i = 7; i >= 0; --i, v >>= 8) b[static_cast<std::size_t>(i)] = static_cast<char>(v & 0xFF);
+  return b;
+}
+
+// After COMPLETED: the M entry has exactly the four D11 fields; the external ID and the
+// record_ids appear nowhere; the token appears only in X, Q, M and log events.
+TEST(T17, MarkerContentAndWhereTheTokenMayStillAppear) {
+  for (const Config& c : kConfigs) {
+    SCOPED_TRACE(c.name);
+    Env env(c.encrypt, c.cleanup);
+    env.Open();
+    Store& s = *env.store;
+    const std::string ext = "SUBJECT-ERASE-0001";
+    std::vector<std::uint64_t> rids;
+    for (int i = 0; i < 3; ++i) rids.push_back(s.insert_record(ext, kJan1, kCanary + std::to_string(i), kJan1, i % 2).value());
+    ASSERT_TRUE(s.correct(ext, rids[0], kJan1 + 40, kOpenValidEnd, kCanary + "fix").ok());
+    auto hold = s.place_hold(ext, values::HoldScope::kRecord, rids[1]).value();
+    ASSERT_TRUE(s.release_hold(hold).ok());
+    const keys::Token token = s.TokenOf(ext).value();
+    std::vector<std::pair<std::string, std::uint64_t>> others;
+    for (int i = 0; i < 32; ++i) {
+      const std::string o = "SUBJECT-OTHER-" + std::to_string(1000 + i);
+      others.push_back({o, s.insert_record(o, kJan1, "x", kJan1, 0).value()});
+    }
+    auto id = s.request_erasure(ext).value();
+    s.WaitForErasureIdle();
+    if (c.cleanup == CleanupMode::kBackground) (void)TrafficUntilCompleted(s, id, others);
+    const ErasureStatus st = s.erasure_status(id).value();
+    ASSERT_EQ(st.q.state, RequestState::kCompleted);
+    ASSERT_TRUE(s.Close().ok());
+    env.store.reset();
+
+    const std::string tok(reinterpret_cast<const char*>(token.data()), token.size());
+    const auto dump = DumpCfs(env.db());
+    // The M entry: exactly 40 bytes = token, request_id, erased_at, versions_erased (D11).
+    const auto& meta = dump.at("audit_meta");
+    ASSERT_EQ(meta.size(), 1u);
+    const auto& [mkey, mval] = *meta.begin();
+    EXPECT_EQ(mkey, keys::Encode(keys::ErasedMarkerKey{token}).value());
+    ASSERT_EQ(mval.size(), values::kErasedMarkerValueSize);
+    ASSERT_EQ(mval.size(), 16u + 8u + 8u + 8u) << "exactly the four fields";
+    const auto m = values::DecodeErasedMarkerValue(mval).value();
+    EXPECT_EQ(m.token, token);
+    EXPECT_EQ(m.request_id, id);
+    EXPECT_EQ(m.erased_at, st.q.tombstoned_at);
+    EXPECT_EQ(m.versions_erased, 5u) << "3 inserts + a correction that split one interval into 2";
+    // Where the token, external ID and record_ids appear.
+    int token_places = 0;
+    for (const auto& [cf, kv] : dump) {
+      for (const auto& [k, v] : kv) {
+        EXPECT_EQ(k.find(ext), std::string::npos) << cf;
+        EXPECT_EQ(v.find(ext), std::string::npos) << cf;
+        for (std::uint64_t r : rids) {
+          EXPECT_EQ(k.find(BigEndian(r)), std::string::npos) << cf << ": record_id in a key";
+          EXPECT_EQ(v.find(BigEndian(r)), std::string::npos) << cf << ": record_id in a value";
+        }
+        const bool in_key = k.find(tok) != std::string::npos, in_val = v.find(tok) != std::string::npos;
+        if (!in_key && !in_val) continue;
+        ++token_places;
+        const bool x = cf == "policy_state" && k[0] == keys::kBlockedPrefix && in_key;
+        const bool q = cf == "policy_state" && k[0] == keys::kRequestPrefix && in_val && !in_key;
+        const bool mm = cf == "audit_meta";
+        EXPECT_TRUE(x || q || mm) << cf << " key prefix '" << k[0] << "'";
+      }
+    }
+    EXPECT_EQ(token_places, 3) << "X, Q and M";
+    // The audit log: the token only as the token field of events; no external ID or record_id.
+    std::ifstream lf(AuditLogPath(env.dir.sub("log")));
+    const std::string log((std::istreambuf_iterator<char>(lf)), {});
+    EXPECT_EQ(log.find(ext), std::string::npos);
+    EXPECT_EQ(log.find(tok), std::string::npos) << "never as raw bytes";
+    for (std::uint64_t r : rids) EXPECT_EQ(log.find(std::to_string(r)), std::string::npos) << "record_id " << r;
+    const std::string hex = keys::TokenHex(token);
+    std::size_t n = 0;
+    for (std::size_t p = log.find(hex); p != std::string::npos; p = log.find(hex, p + 1)) {
+      EXPECT_EQ(log.compare(p - 9, 9, "\"token\":\""), 0) << "only in the token field";
+      ++n;
+    }
+    EXPECT_GE(n, 10u);
   }
 }
 

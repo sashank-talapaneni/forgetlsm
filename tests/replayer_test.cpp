@@ -213,6 +213,37 @@ TEST(Replayer, PayloadFollowsAdr9) {
   EXPECT_EQ(t1.value().ops[0].payload.substr(0, 13), R"({"a":2,"b":1})");
 }
 
+// ADR-17 item 3: every version of a canary record carries the record's canary; other
+// records' corrections carry none.
+TEST(Replayer, CorrectionsOfACanaryRecordCarryItsCanary) {
+  const std::string h = "{\"trace_header\":{\"version\":1,\"seed\":9}}\n";
+  auto ins = [](int seq, const char* ext, bool canary) {
+    return "{\"seq\":" + std::to_string(seq) + ",\"phase\":\"load\",\"thread\":0,\"op\":\"insert_record\",\"args\":{"
+           "\"external_id\":\"" + ext + "\",\"valid_from\":\"2027-01-01\",\"retention_until\":\"2027-06-30\","
+           "\"policy_class\":0,\"payload\":{\"v\":1}" + (canary ? ",\"canary\":true" : "") + "}}\n";
+  };
+  auto cor = [](int seq, const char* ext, int ref) {
+    return "{\"seq\":" + std::to_string(seq) + ",\"phase\":\"load\",\"thread\":0,\"op\":\"correct\",\"args\":{"
+           "\"external_id\":\"" + ext + "\",\"record_ref\":" + std::to_string(ref) +
+           ",\"valid_from\":\"2027-02-01\",\"payload\":{\"v\":2}}}\n";
+  };
+  auto t = ParseText(h + ins(1, "S1", true) + ins(2, "S2", false) + cor(3, "S1", 1) + cor(4, "S2", 2) + cor(5, "S1", 1));
+  ASSERT_TRUE(t.ok()) << t.status().ToString();
+  const auto& ops = t.value().ops;
+  const std::string canary = ops[0].payload.substr(0, 32);
+  ASSERT_EQ(canary.substr(0, 8), "FLCANARY");
+  EXPECT_EQ(ops[0].canary, canary);
+  for (int i : {2, 4}) {
+    EXPECT_EQ(ops[static_cast<std::size_t>(i)].payload.substr(0, 32), canary) << "seq " << i + 1;
+    EXPECT_EQ(ops[static_cast<std::size_t>(i)].payload.substr(32, 7), "{\"v\":2}");
+    EXPECT_EQ(ops[static_cast<std::size_t>(i)].payload.size(), 256u);
+  }
+  EXPECT_NE(ops[2].payload, ops[4].payload) << "own filler per line";
+  EXPECT_TRUE(ops[1].canary.empty());
+  EXPECT_EQ(ops[3].payload.find("FLCANARY"), std::string::npos);
+  EXPECT_EQ(ops[3].payload.substr(0, 7), "{\"v\":2}");
+}
+
 // ---------------------------------------------------- malformed traces ----
 
 const std::string kHeader = "{\"trace_header\": {\"version\": 1, \"seed\": 9}}\n";

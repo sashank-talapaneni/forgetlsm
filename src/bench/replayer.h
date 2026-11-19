@@ -64,6 +64,7 @@ struct TraceOp {
   Day retention_until = 0;
   std::uint8_t policy_class = 0;
   std::string payload;  // the bytes stored (ADR-9 item 4)
+  std::string canary;   // 32 canary bytes at the start of payload, or empty (ADR-17 item 3)
   Day v = 0;
   TxTime k = 0;
   std::int32_t days = 0;
@@ -83,6 +84,10 @@ struct Trace {
 // Payload bytes of ADR-9 item 4: [canary] + canonical JSON + hex filler to payload_size.
 std::string BuildPayload(std::uint64_t seed, std::uint64_t seq, const std::string& canonical_json,
                          std::size_t payload_size, bool canary);
+// A correction of a canary record (ADR-17 item 3): the record's canary (from its insert
+// line) + canonical JSON + this line's filler (same PRNG rule, no canary draws).
+std::string BuildPayloadWithCanary(std::uint64_t seed, std::uint64_t seq, const std::string& canonical_json,
+                                   std::size_t payload_size, const std::string& canary);
 
 Result<Trace> ParseTrace(std::istream& in);
 Result<Trace> ParseTraceFile(const std::string& path);

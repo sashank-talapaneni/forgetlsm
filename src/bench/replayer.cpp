@@ -65,6 +65,15 @@ std::string BuildPayload(std::uint64_t seed, std::uint64_t seq, const std::strin
   return out;
 }
 
+std::string BuildPayloadWithCanary(std::uint64_t seed, std::uint64_t seq, const std::string& canonical_json,
+                                   std::size_t payload_size, const std::string& canary) {
+  static const char kHex[] = "0123456789abcdef";
+  std::mt19937_64 rng(seed ^ (seq * 0x9E3779B97F4A7C15ULL));
+  std::string out = canary + canonical_json;
+  while (out.size() < payload_size) out += kHex[rng() & 0xF];
+  return out;
+}
+
 namespace {
 
 constexpr std::size_t kMaxPayloadSize = 1 << 20;
@@ -360,7 +369,14 @@ class TraceParser {
         if (!c->is_bool()) return Status::Error("canary must be true or false");
         canary = c->as_bool();
       }
-      op.payload = BuildPayload(trace_.seed, op.seq, json::Canonical(*x), size, canary);
+      if (op.kind == TraceOpKind::kCorrect && !trace_.ops[op.record_ref - 1].canary.empty()) {
+        // Every version of a canary record carries the canary (spec section 11).
+        op.canary = trace_.ops[op.record_ref - 1].canary;
+        op.payload = BuildPayloadWithCanary(trace_.seed, op.seq, json::Canonical(*x), size, op.canary);
+      } else {
+        op.payload = BuildPayload(trace_.seed, op.seq, json::Canonical(*x), size, canary);
+        if (canary) op.canary = op.payload.substr(0, 32);
+      }
     }
     return Status::Ok();
   }
