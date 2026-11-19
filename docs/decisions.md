@@ -249,12 +249,13 @@ This closes ADR-20 item 4.
    - Run level: logical bytes, flush, compaction and WAL bytes, write amplification, block / access-removal / managed-file latency medians "of completed", completion fraction, throughput (only when every request completed), and deadline-miss fraction (C, D).
    - Space amplification needs the burst-start sample deferred to P9 (ADR-18 item 5).
 4. tests/e2e/catalogue.sh (ctest catalogue) loads B and D small runs and checks every table. It exits 77 (ctest SKIP) when psql cannot reach the forgetlsm database, so a machine without PostgreSQL still passes the suite.
+5. Pilots (team decision 2026-11-19): 1,000 and 10,000 subjects in config D only; the 100,000-subject pilot was not run. Results in ADR-23.
 
-## ADR-23: Pilot results and an open cleanup defect (P7b, Prompt 15; OPEN, needs a team decision)
+## ADR-23: Pilot results and a cleanup defect (P7b, Prompt 15; DECIDED 2026-11-19: (c) time-boxed, then (a))
 Pilot, configuration D, default workload (scripts/pilot.sh, results/pilot/):
 - 1,000 subjects: 232,776 operations, replay 13.0 s, 50/50 requests COMPLETED, deepest level L2.
 - 10,000 subjects: 341,265 operations, replay 48.4 s, only 1/500 COMPLETED by T_max (10 min), deepest level L2, valid run (no unexpected status). Wall time 649 s.
-- 100,000 subjects: not run; blocked on the defect below.
+- 100,000 subjects: not run (team decision 2026-11-19: skipped; see ADR-22).
 Defect: the C/D cleanup livelocks when many subjects are tombstoned at once.
 - In the 10k run's audit log, 2,358 of 2,359 CLEANUP_CHECK_FAILED events are SST_HITS with detail "range deletion in <file>".
 - Reopening the kept database with no traffic and letting recovery run every job for 10 minutes gave 8,299 more failed checks (attempt counts above 570) and still 1 COMPLETED.
@@ -264,3 +265,15 @@ Decision needed before the core freeze (src/engine changes):
 - (a) After a range-deletion hit, compact the flagged file's whole key range;
 - (b) determine tombstone endpoints precisely, by reading the SST's range-deletion block through RocksDB internals or another method;
 - (c) investigate first why bottommost kForce compactions keep other subjects' range tombstones.
+Investigation (option c, 45-minute box, 23:20-00:05). Fast repro: 10,000 subjects, 200 erasure requests, config C, T_max 20 s: 2/200 COMPLETED (28 s).
+- H1 "CompactRange fails or is refused": logged its Status on every call: always OK. Rejected.
+- H2 "a snapshot keeps the tombstones": logged kNumSnapshots/kOldestSnapshotSequence at each check: 0 snapshots in almost every failing check. Rejected.
+- H3 "the forced range does not reach the files' level": on a copy of the stuck DB, CompactRange(kForce) on one subject's policy_state range moved the overlapping L0 files and the L1 file into one L1 output (classic sizing makes L1 the bottommost populated level); exclusive_manual_compaction made no difference (4/200). Rejected.
+- H4 "the hit files are other subjects' tombstones not covered by this job's range": confirmed. At each failing check the flagged file was an L0 file flushed AFTER this job's compaction, holding range deletions of the subjects tombstoned meanwhile (L0 files cover wide key ranges, e.g. 0x48.. to 0x58.., so they overlap almost every subject). With hundreds of tombstone batches arriving, every check sees a fresh such file, and the conservative rule of ADR-14 item 3 counts it.
+- A precise fix (endpoint reading, option b) needs internals outside the pinned public API, so not small. Implemented option (a).
+Change (src/engine/cleanup.cpp, filecheck.{h,cpp}, store.h, stats.cpp): FileCheckResult records range_deletion_hit and hit_cf. After the job's flush and per-range compactions, while a pre-check fails only by the range-deletion rule, CompactRange(kForce) the flagged file's whole key range and look again, at most 4 rounds; the counted check then decides as before. The rule itself is unchanged, so a real hit still fails. New statistic cleanup.escalated_compactions.
+Regression test: tests/e2e/cleanup_burst.sh (ctest cleanup_burst): 10,000 subjects, 200 simultaneous requests, C and D, all 200 must complete within 120 s. Old code: 4/200 in C and D (deliberate-failure check with the loop disabled). Fix: 200/200 in both (20 and 22 escalations).
+Write amplification, 1k pilot D, (flush + compaction bytes written) / logical bytes written: 32.93 before, 39.68 after (+20.5 %, 16 escalated compactions). One run each; the escalation also cut CompactRange calls from 468 to 322.
+Pilot rerun, config D, after the fix:
+- 1,000 subjects: 232,776 operations, replay 13.0 s, 50/50 COMPLETED, wall 15 s.
+- 10,000 subjects: 341,265 operations, replay 45.7 s, 500/500 COMPLETED (observe 17.5 s, 52 escalations), wall 65 s, deepest level L2, write amplification 83.7.
