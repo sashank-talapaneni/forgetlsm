@@ -1,6 +1,28 @@
 # STATUS
-Phase: P7b IN PROGRESS (Prompt 15), STOPPED: cleanup livelock at the 10k pilot (ADR-23) needs a team decision before the core freeze. make test 263/263 (catalogue test runs against PostgreSQL). Core NOT frozen.
+Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (Prompt 16, bridge) done. Next: Prompt 17 (React foundation + Timeline).
 Standing working rules are in CLAUDE.md "Working rules".
+
+## CORE FREEZE (2026-11-20, commit 9197817)
+- From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
+- Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
+
+## Prompt 16 (P8a, 2026-11-20): FastAPI bridge (ADR-24)
+- bridge/forgetlsm_bridge/: engine.py (drives `forgetlsm session --json`), demo.py (the ten steps, same lines as demo.sh), validate.py (field-named error messages), app.py (endpoints), __main__.py.
+- Endpoints: GET /api/state, GET /api/query, POST /api/erasure, GET /api/erasure/{id}, DELETE /api/erasure/{id}, POST /api/verify, POST /api/demo/{n} (0 = restart), WS /api/events, GET /api/results/{experiment}. Documented in docs/protocol.md.
+- bridge/tests/test_api.py: 17 tests against the real binary; the full demo through the API matches demo.expected. ctest `bridge` (skips without bridge/.venv).
+- Setup: `python3 -m venv bridge/.venv && bridge/.venv/bin/pip install -r bridge/requirements.txt`
+- Try by hand: `cd bridge && .venv/bin/python -m forgetlsm_bridge --port 8765` then `curl -s localhost:8765/api/state; curl -s -XPOST localhost:8765/api/demo/1`
+
+## Next 3 steps (Prompt 17, P8b)
+1. ui/: React 18 + TypeScript + Vite, CSS tokens (strata palette, Plex fonts), API client + WebSocket hook, Vitest.
+2. Timeline screen: valid time x, transaction time y, version rectangles, v/k pickers with validation, from GET /api/query.
+3. Screenshots to docs/screens/ if a headless browser installs without sudo.
+
+## Prompt 15 end (2026-11-19/20): ADR-23 decided and fixed
+- Cause: other subjects' range deletions in fresh L0 files flushed after the job's compaction (hypotheses in ADR-23). Option (a): whole-file kForce compaction after a range-deletion hit (at most 4 rounds). Write amplification on the 1k pilot 32.93 -> 39.68 (+20.5 %).
+- Regression ctest cleanup_burst: 10k subjects, 200 erasures at once, C and D: old 4/200, fixed 200/200.
+- ADR-23 item 2: snapshot-count race in the file check (T13 flaked under load); fixed.
+- Pilots (D): 1k 50/50 COMPLETED (wall 15 s); 10k 500/500 (wall 65 s); 100k not run (team decision).
 
 ## Prompt 15, second session (2026-11-19)
 - Done: ADR-21 (step 9 shows the cleanup job's own 0-hit check, then inspect-files with the note; evaluation section 2 reworded); demo.expected locked (scripts/demo_check.sh masks token hex and "timing" lines; `make demo` and ctest demo pass); PostgreSQL catalogue, 6 tables (analysis/schema.sql, analysis/load_catalogue.py, ctest catalogue; ADR-22); scripts/pilot.sh; session turns on serve's pollers.
