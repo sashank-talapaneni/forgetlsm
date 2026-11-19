@@ -54,6 +54,60 @@ export interface ErasureRequest {
   stop_after_block: boolean;
   paused: boolean;
   timestamps: Record<string, number | null>;
+  needs_attention?: boolean;
+  key_removal_skipped?: boolean;
+  attempt?: number;
+  last_error?: string;
+}
+
+export interface AuditEvent {
+  seq: number;
+  real_time?: number;
+  event_type?: string;
+  request_id?: number | string;
+  token?: string;
+  details?: Record<string, unknown>;
+  prev_hash?: string;
+  hash?: string;
+  /** a line that no longer parses (tampered) comes back raw */
+  malformed?: boolean;
+  line?: number;
+  raw?: string;
+}
+
+export interface VerifyResult {
+  outcome: string; // OK, HASH_MISMATCH, CHAIN_BREAK, SEQ_GAP, CHECKPOINT_MISMATCH, MALFORMED
+  ok: boolean;
+  events: number;
+  seq: number | null;
+  detail: string;
+}
+
+export interface TamperResult {
+  copy: string;
+  events: number;
+  seq: number;
+  change: string;
+  before: Reply<VerifyResult>;
+  after: Reply<VerifyResult>;
+  real_log_sha256: { before: string | null; after: string | null };
+}
+
+export interface TokenStatus {
+  status: string; // ACTIVE or ERASED
+  request_id?: string;
+  state?: string;
+  erased_at?: number | null;
+  versions_erased?: number | null;
+}
+
+export interface DemoStep {
+  step: number;
+  title: string;
+  lines: string[];
+  commands: Reply[];
+  next: number | null;
+  transcript?: string[];
 }
 
 export interface EngineState {
@@ -95,8 +149,36 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
 export const api = {
   state: () => call<EngineState>('/api/state'),
+  insert: (b: { ext: string; valid_from: string; retention_until: string; policy_class: number; payload: string }) =>
+    call<Reply<{ record_id: string }>>('/api/records', json('POST', b)),
+  correct: (record: string, b: { ext: string; valid_from: string; valid_to?: string; payload: string }) =>
+    call<Reply<{ version_ids: string[] }>>(`/api/records/${encodeURIComponent(record)}/correct`, json('POST', b)),
+  retention: (record: string, b: { ext: string; retention_until: string }) =>
+    call<Reply>(`/api/records/${encodeURIComponent(record)}/retention`, json('PUT', b)),
+  placeHold: (b: { ext: string; scope: string; record_id?: string }) =>
+    call<Reply<{ hold_id: string }>>('/api/holds', json('POST', b)),
+  releaseHold: (id: string) => call<Reply>(`/api/holds/${encodeURIComponent(id)}`, json('DELETE')),
+  requestErasure: (ext: string, stopAfterBlock: boolean) =>
+    call<{ request: Reply<{ request_id: string }>; status: Reply<ErasureRequest> } | Reply>(
+      '/api/erasure',
+      json('POST', { ext, stop_after_block: stopAfterBlock }),
+    ),
+  erasure: (id: string) => call<Reply<ErasureRequest>>(`/api/erasure/${encodeURIComponent(id)}`),
+  cancelErasure: (id: string) => call<Reply>(`/api/erasure/${encodeURIComponent(id)}`, json('DELETE')),
+  resumeErasure: (id: string) => call<Reply>(`/api/erasure/${encodeURIComponent(id)}/resume`, json('POST')),
+  token: (token: string) => call<Reply<TokenStatus>>(`/api/token/${encodeURIComponent(token)}`),
+  audit: () => call<{ events: AuditEvent[]; command: string }>('/api/audit'),
+  verify: () => call<{ verify: Reply<VerifyResult>; events: AuditEvent[] }>('/api/verify', json('POST')),
+  tamper: (seq?: number) => call<TamperResult>('/api/verify/tamper', json('POST', seq === undefined ? {} : { seq })),
+  demo: (n: number) => call<DemoStep | { restarted: true; lines: string[] }>(`/api/demo/${n}`, json('POST')),
   subject: (ext: string) => call<SubjectQuery | Reply<Subject>>(`/api/query?ext=${encodeURIComponent(ext)}`),
   asOf: (ext: string, record: string, v: string, k: string) =>
     call<Reply<{ versions: Version[] }>>(
