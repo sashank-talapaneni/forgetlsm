@@ -274,22 +274,29 @@ std::vector<Store::CleanupJob> Store::RunCleanupGroup(const std::vector<CleanupJ
   return failed;
 }
 
-// Step 7: file check; COMPLETED on pass, attempt + 1 on failure. Returns true when done
-// (passed, or the request is no longer CLEANUP_PENDING).
 FileCheckResult Store::inspect_files(const keys::Token& token) const {
   NoteOperation();
-  // The external ID of this token's request, if this process read it at step 5 (D22).
+  // The external ID of this token's request, if this process read it at step 5 (D22), and
+  // the sequence number of its block commit (ADR-17 item 1).
   std::map<std::int64_t, std::string> known;
+  std::map<std::int64_t, std::uint64_t> blocks;
   {
     std::lock_guard<std::mutex> g(er_->mu);
     known = er_->external_ids;
+    blocks = er_->block_seq;
   }
   std::optional<std::string> ext;
-  for (const auto& [id, e] : known) {
+  std::optional<std::uint64_t> floor;
+  std::set<std::int64_t> ids;
+  for (const auto& [id, e] : known) ids.insert(id);
+  for (const auto& [id, seq] : blocks) ids.insert(id);
+  for (std::int64_t id : ids) {
     auto q = ReadRequest(id);
-    if (q.ok() && q.value().token == token) ext = e;
+    if (!q.ok() || q.value().token != token) continue;
+    if (auto b = blocks.find(id); b != blocks.end()) floor = b->second;
+    if (auto e = known.find(id); e != known.end()) ext = e->second;
   }
-  return RunFileCheck(*db_, token, ext);
+  return RunFileCheck(*db_, token, ext, floor);
 }
 
 int Store::PollFileChecks() {
@@ -335,8 +342,10 @@ void Store::PollerLoop() {
   }
 }
 
+// Step 7: file check; COMPLETED on pass, attempt + 1 on failure. Returns true when done
+// (passed, or the request is no longer CLEANUP_PENDING).
 bool Store::CompleteOrFail(const CleanupJob& job, bool count_failure) {
-  const FileCheckResult fc = RunFileCheck(*db_, job.token, job.external_id);
+  const FileCheckResult fc = RunFileCheck(*db_, job.token, job.external_id, job.snapshot_floor);
   {
     std::lock_guard<std::mutex> g(cr_->mu);
     cr_->last_check[job.request_id] = fc;

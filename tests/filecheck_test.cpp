@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <rocksdb/db.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -283,6 +284,53 @@ TEST(FileCheck, RealTimePollerChecksPendingRequestsOnItsOwn) {
   }
   ASSERT_TRUE(s.last_file_check(id).has_value()) << "the poller ran the check without being called";
   EXPECT_EQ(s.cleanup_stats().start_order, (std::vector<std::int64_t>{id})) << "CLEANUP_STARTED once";
+}
+
+// ADR-17 item 1: reads that start after the block commit never hold up completion, even
+// when one of them is open at every moment.
+TEST(T13, SteadyReadsStartedAfterTheBlockDoNotDelayCompletion) {
+  for (const Config& c : kConfigs) {
+    if (c.cleanup != CleanupMode::kPrioritized) continue;
+    SCOPED_TRACE(c.name);
+    Env env(c.encrypt, c.cleanup);
+    env.Open();
+    Store& s = *env.store;
+    ASSERT_TRUE(s.insert_record("SUBJECT-ERASE-0001", kJan1, kCanary, kJan1, 0).ok());
+    const auto other = s.insert_record("SUBJECT-OTHER-0001", kJan1, "x", kJan1, 0).value();
+    auto id = s.request_erasure("SUBJECT-ERASE-0001", StopAfter::kBlock).value();
+    s.WaitForErasureIdle();
+    ASSERT_TRUE(s.erasure_status(id).value().paused());
+    std::atomic<bool> stop{false};
+    std::atomic<long> reads{0}, open_seen{0};
+    std::vector<std::thread> readers;
+    for (unsigned t = 0; t < std::max(2u, testing::ConcurrencyThreads()); ++t) {
+      readers.emplace_back([&, t] {
+        while (!stop) {
+          auto r = t % 2 == 0 ? s.read_current("SUBJECT-OTHER-0001", other).status()
+                              : s.history("SUBJECT-ERASE-0001", 0).status();
+          EXPECT_TRUE(r.ok() || r.code() == Code::kErased || r.code() == Code::kNotFound) << r.ToString();
+          ++reads;
+          std::uint64_t n = 0;
+          if (s.db().raw()->GetIntProperty(rocksdb::DB::Properties::kNumSnapshots, &n) && n > 0) ++open_seen;
+        }
+      });
+    }
+    while (reads < 200) std::this_thread::yield();
+    const auto t0 = std::chrono::steady_clock::now();
+    ASSERT_TRUE(s.resume_erasure(id).ok());
+    for (int i = 0; i < 5000 && s.erasure_status(id).value().q.state != RequestState::kCompleted; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const RequestState state = s.erasure_status(id).value().q.state;
+    stop = true;
+    for (auto& r : readers) r.join();
+    EXPECT_EQ(state, RequestState::kCompleted) << s.last_file_check(id)->ToString();
+    EXPECT_EQ(s.erasure_status(id).value().q.attempt, 0u) << "passed at the first check";
+    EXPECT_GT(open_seen.load(), 0) << "snapshots were open while the check ran";
+    std::printf("  T13 %s: %ld reads (snapshot open in %ld samples), COMPLETED %.2f s after resume\n", c.name,
+                reads.load(), open_seen.load(), secs);
+  }
 }
 
 }  // namespace

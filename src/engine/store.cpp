@@ -90,6 +90,7 @@ Result<std::unique_ptr<Store>> Store::Open(const std::string& path, bool create_
   s->options_.max_versions_per_commit =
       std::clamp(s->options_.max_versions_per_commit, 1, kMaxVersionsPerCommit);
   s->db_ = std::move(db).value();
+  s->open_seq_ = s->db_->raw()->GetLatestSequenceNumber();
   // D3 after a restart: the next T must be above every transaction time stored, even if
   // the clock reads lower (ADR-9 item 1).
   auto floor = s->ScanMaxTxTime();

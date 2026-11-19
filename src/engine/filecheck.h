@@ -1,7 +1,8 @@
 // File check (spec section 7, D15, D21, D22; ADR-14). Read-only, in-process.
 //
-// Preconditions: no open RocksDB snapshot (every engine read and iterator runs under a
-// snapshot, so this also covers open iterators) and no checkpoint directory (any
+// Preconditions: no open RocksDB snapshot older than the erasure's block commit (every
+// engine read and iterator runs under a snapshot, so this also covers open iterators;
+// ADR-17 item 1) and no checkpoint directory (any
 // subdirectory of the database directory). SST scan: every live SST file whose key range
 // overlaps a cleanup range is opened with SstFileReader and every raw entry (deletions
 // too) in that range counts as a hit; a file with range deletions whose key range
@@ -49,6 +50,10 @@ struct FileCheckResult {
   std::string ToString() const;
 };
 
-FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::optional<std::string>& external_id);
+// snapshot_floor (ADR-17 item 1): only a snapshot with a sequence number below it (opened
+// before the erasure's block commit) fails the check with SNAPSHOT_OPEN; nullopt = any
+// open snapshot does (inspect_files of a token without a known request).
+FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::optional<std::string>& external_id,
+                             std::optional<std::uint64_t> snapshot_floor = std::nullopt);
 
 }  // namespace forgetlsm

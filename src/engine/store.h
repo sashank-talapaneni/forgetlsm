@@ -317,7 +317,8 @@ class Store {
   // extra(T, batch) may add more entries to the same batch (step 5's tombstone).
   Result<TxTime> CommitRequest(std::int64_t request_id, values::RequestValue& q, bool write_x,
                                const std::function<void(TxTime)>& stamp,
-                               const std::function<Status(TxTime, rocksdb::WriteBatch&)>& extra = nullptr);
+                               const std::function<Status(TxTime, rocksdb::WriteBatch&)>& extra = nullptr,
+                               std::uint64_t* seq_out = nullptr);  // the batch's last sequence number
   Status RecoverErasures();             // on Open: rebuild the index, run step 3 where due
   void StartErasureThreads();
   void StopErasureThreads();
@@ -355,6 +356,7 @@ class Store {
     std::optional<std::string> external_id;  // memory only (D22)
     std::int64_t deadline = 0;               // real us (D13)
     TxTime authorized_at = 0;
+    std::uint64_t snapshot_floor = 0;        // sequence number of the block commit (ADR-17)
   };
   void EnqueueCleanup(CleanupJob job) const;
   void StartCleanupThreads();
@@ -374,6 +376,7 @@ class Store {
   StoreOptions options_;
   std::unique_ptr<Db> db_;
   std::unique_ptr<AuditLog> audit_;
+  std::uint64_t open_seq_ = 0;  // latest sequence number at open: older snapshots cannot exist
   mutable std::atomic<std::uint64_t> audit_errors_{0};
 
   // Every lock of the store (lock_manager.h has the lock order).
@@ -392,6 +395,8 @@ class Store {
     std::map<std::int64_t, std::pair<keys::Token, Day>> postponed;  // request -> (token, recheck_day)
     // External IDs read from S at step 5, kept in memory only for the cleanup job (D22).
     std::map<std::int64_t, std::string> external_ids;
+    // Sequence number of each request's block commit (step 3), memory only (ADR-17).
+    std::map<std::int64_t, std::uint64_t> block_seq;
     bool busy = false, stop = false, dead = false, timer_kick = false;
     std::thread worker, timer;
   };

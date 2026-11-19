@@ -105,7 +105,8 @@ Result<RequestValue> Store::ReadRequest(std::int64_t request_id) const {
 
 Result<TxTime> Store::CommitRequest(std::int64_t request_id, RequestValue& q, bool write_x,
                                     const std::function<void(TxTime)>& stamp,
-                                    const std::function<Status(TxTime, rocksdb::WriteBatch&)>& extra) {
+                                    const std::function<Status(TxTime, rocksdb::WriteBatch&)>& extra,
+                                    std::uint64_t* seq_out) {
   std::optional<std::string> xkey;
   if (write_x) {
     auto k = keys::Encode(keys::BlockedKey{q.token});
@@ -130,6 +131,8 @@ Result<TxTime> Store::CommitRequest(std::int64_t request_id, RequestValue& q, bo
   }
   rocksdb::Status s = db_->raw()->Write(db_->durable_write(), &batch);  // erasure state: sync
   if (!s.ok()) return FromRocks(s, "erasure state write");
+  // Every write goes through the commit mutex, so the latest sequence number is this batch's.
+  if (seq_out) *seq_out = db_->raw()->GetLatestSequenceNumber();
   return t;
 }
 
@@ -364,8 +367,13 @@ Status Store::Step3Locked(std::int64_t request_id, RequestValue q) {
   q.blockers.clear();
   q.recheck_day = kOpenValidEnd;
   q.last_error = 0;
-  auto t = CommitRequest(request_id, q, true, [&](TxTime at) { q.blocked_at = at; });
+  std::uint64_t seq = 0;
+  auto t = CommitRequest(request_id, q, true, [&](TxTime at) { q.blocked_at = at; }, nullptr, &seq);
   if (!t.ok()) return t.status();
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    er_->block_seq[request_id] = seq;
+  }
   // Drop the subject from the key cache (zeroed); there is no plaintext cache.
   if (keys_) keys_->Drop(q.token);
   Emit(EventType::kAccessBlocked, request_id, q.token);
@@ -450,7 +458,13 @@ Status Store::Step5(std::int64_t request_id, const keys::Token& token) {
   }
   Emit(EventType::kTombstoned, request_id, token, {{"versions_erased", JInt(static_cast<std::int64_t>(versions_erased))}});
   Emit(EventType::kCleanupQueued, request_id, token, {{"deadline", JInt(v.deadline)}});
-  EnqueueCleanup({request_id, token, external_id, v.deadline, v.authorized_at});
+  std::uint64_t floor = open_seq_;  // blocked before a restart: no older snapshot survives it
+  {
+    std::lock_guard<std::mutex> g(er_->mu);
+    auto it = er_->block_seq.find(request_id);
+    if (it != er_->block_seq.end()) floor = it->second;
+  }
+  EnqueueCleanup({request_id, token, external_id, v.deadline, v.authorized_at, floor});
   FL_FAILPOINT("erasure.step5.after_write", request_id);
   return Status::Ok();
 }
@@ -591,7 +605,7 @@ Status Store::RecoverErasures() {
           break;
         case RequestState::kCleanupPending:  // back into the cleanup queue (C, D)
           // External ID unknown after a restart (D22): whole E prefix, not checked.
-          EnqueueCleanup({r.request_id, r.q.token, std::nullopt, r.q.deadline, r.q.authorized_at});
+          EnqueueCleanup({r.request_id, r.q.token, std::nullopt, r.q.deadline, r.q.authorized_at, open_seq_});
           break;
         default:
           break;

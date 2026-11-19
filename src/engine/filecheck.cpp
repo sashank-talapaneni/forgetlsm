@@ -74,7 +74,8 @@ bool Contains(const std::string& hay, const std::string& needle) {
 
 }  // namespace
 
-FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::optional<std::string>& external_id) {
+FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::optional<std::string>& external_id,
+                             std::optional<std::uint64_t> snapshot_floor) {
   const auto t0 = std::chrono::steady_clock::now();
   FileCheckResult r;
   r.external_id_checked = external_id.has_value();
@@ -92,8 +93,14 @@ FileCheckResult RunFileCheck(const Db& db, const keys::Token& token, const std::
     return done(FileCheckOutcome::kError);
   }
   if (snapshots > 0) {
-    r.detail = std::to_string(snapshots) + " snapshot(s) open";
-    return done(FileCheckOutcome::kSnapshotOpen);
+    std::uint64_t oldest = 0;
+    const bool have_oldest = raw->GetIntProperty(rocksdb::DB::Properties::kOldestSnapshotSequence, &oldest);
+    // A snapshot opened after the block commit cannot see the subject's data as readable
+    // and does not hold up completion (ADR-17 item 1). Unknown oldest: be strict.
+    if (!snapshot_floor || !have_oldest || oldest < *snapshot_floor) {
+      r.detail = std::to_string(snapshots) + " snapshot(s) open, oldest seq " + std::to_string(oldest);
+      return done(FileCheckOutcome::kSnapshotOpen);
+    }
   }
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(db.path(), ec)) {
