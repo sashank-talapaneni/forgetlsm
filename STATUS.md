@@ -6,6 +6,15 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
+## Prompts 20-21: experiments E1-E6 running (started 2026-11-20 22:28; schedule from 23:15)
+- Runner: `scripts/run_all.sh` (ADR-31), detached (setsid nohup), frozen fl_bench from the worktree /home/sashank/forgetlsm-exp at commit **08b406a** (every run records 08b406a, clean). Log: results/run_all/run_all.log; finished runs: results/run_all/manifest.jsonl; catalogue schema `experiments`.
+- Resume after any interruption: `FL_JOBS=3 FL_BENCH=/home/sashank/forgetlsm-exp/build/src/bench/fl_bench setsid nohup python3 scripts/run_all.py --overlap off > results/run_all/console_main.out 2>&1 < /dev/null &` (finished runs are skipped, an interrupted run is redone).
+- Order: all CPU-active cells first (E2 C/D at 0.1/1/5/10%, E3 C/D, E4 C/D at 1,000 subjects and 1/16 versions, then E4 C/D at 100,000), then the A/B cells with an erasure burst (each waits the full T_max = 600 s): E2 A/B, E4 A/B 1,000 subjects, 1/16 versions, 100,000. E1 (12 runs) was done first; E5 and E6 reuse runs.
+- Estimate (2026-11-20 23:15): active part about 3.7 h, A/B part about 10 h, finishing around 13:00-14:00 on 2026-11-21. The 100,000-subject cells have never been run, so this is the most uncertain part (+-2 h).
+- Overlap test (ADR-31 item 10), 22:43-23:15, results/overlap_test/result.json: A, 1,000 subjects, run alone twice and once while an A run at 10,000 subjects / 10% erasure sat in its idle wait (the partner used at most 0.16 core then). Pooled measured-phase latency (µs) alone_1 / alone_2 / overlapped: p50 29 / 32 / 27, p95 61 / 66 / 57, p99 126 / 111 / 91. The overlapped run was 10-23% faster, outside both 3% and the spread of the alone runs, so **overlap is rejected and not used**; every run is alone. Likely cause, not verified: a busy partner keeps the cores out of deep idle states, so the overlapped run sees fewer wake-up delays. This also says absolute latencies on this laptop depend on CPU power state, a limit for the report.
+- Heat guard events so far: spikes to about 96 C for under 5 s on turbo bursts (logged, not acted on); two aborts under the first, single-sample rule, before it was changed (ADR-31 item 4).
+- Runs finished: 12 of 138 (E1 complete) at 23:15.
+
 ## Prompt 20 pre-step: live-demo cleanup deadline (ADR-30, 2026-11-20)
 - User chose the optional CLI flag: `--cleanup-deadline-s N` in src/cli/main.cpp (src/engine untouched, default 5 s unchanged). The bridge runs `session` with 120 s. Tests: bridge/tests/test_demo_deadline.py (3 tests: a 6 s pause gives 12 events and matches demo.expected; the 5 s control shows DEADLINE_MISSED) and 6 new checks in cli_e2e.sh. make test 266/266, make demo PASS. docs/recording/demo.webm re-recorded (12 events). Checklist, protocol.md and decisions.md updated.
 

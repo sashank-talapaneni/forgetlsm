@@ -22,6 +22,7 @@
 |19|P8d|Results screen, polish, projector size, reduced motion (DONE: ADR-28; Results from measured pilot runs only, demo run twice through the UI 10/10 identical, review rounds in docs/screens/p19/)|Playwright|
 |19b|P10 (early)|Part 4 DONE: docs/sql/practice.md (20 verified exercises, scripts/sql_run.py). Part 3 DONE (ADR-29): 25 catalogue constraints + test, docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md. Part 2 DONE: README.md, clean-checkout check (pass), docs/DEMO_CHECKLIST.md|make test, clean clone|
 |19c|P10 (early)|Step 1 DONE: pilots rerun on 62263d6 (A, B, C, D at 1,000; D at 10,000), catalogue + SQL docs + screenshots refreshed. Step 2 DONE: home path masked by the generators. Step 3 DONE: docs/recording/demo.webm (ui/scripts/record.sh). Step 4 DONE: make test 266/266. Prompt 19c DONE|
+|20-21|P9|RUNNING: run_all (ADR-31), 138 runs, frozen commit 08b406a; E1 done; overlap test rejected overlap; active cells first, A/B idle waits last; est. finish 2026-11-21 13:00-14:00. Results screen E1-E6 view, make_figures.py and experiment_views.sql written (figures and SQL tables generated after the last run)|
 |20|P9a|run_all.sh, E1-E3|cells with 3 runs|
 |21|P9b|E4-E6, make_figures F1-F8, SQL tables|Gate 4|
 |22|P10|README, clean-checkout test, demo recording, tag v1.0|D1-D6|
