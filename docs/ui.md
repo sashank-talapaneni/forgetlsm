@@ -37,7 +37,7 @@ the bridge is stopped.
 
 | Command | What it does |
 |---|---|
-| `make ui-test` | Vitest (78): as-of validation, geometry, grid drawing, label fitting and crosshair-safe label placement, parallel reads, command classification, request summary, theme, terminal (slim bar, shortcut, resize, persistence), form validation, erasure stepper mapping |
+| `make ui-test` | Vitest (100): as-of validation, geometry, grid drawing, label fitting and crosshair-safe label placement, parallel reads, command classification, request summary, theme, terminal (slim bar, shortcut, resize, persistence), form validation, erasure stepper mapping, Results data mapping and empty states (Prompt 19) |
 | `make ui-build` | TypeScript check and production build (ui/dist) |
 | `make test` | includes ctest `ui` (tests + build) and `bridge`; both skip when their packages are not installed |
 | `make ui-screens` | starts the bridge and `vite preview`, drives the demo, saves PNGs to docs/screens/ at 1440x900 and 1280x720, and the keyboard focus audit docs/screens/focus-audit.txt |
@@ -55,7 +55,7 @@ Headless Chromium for the screenshots is installed into `ui/.browsers` (gitignor
 | Erasure: request form, live seven-step stepper plus CANCELLED, blockers and recheck day, cancel and resume, key card, file check, erased marker, gone and stays | ui/src/screens/Erasure.tsx, components/Stepper.tsx, lib/erasure.ts | built (Prompt 18) |
 | Audit chain: live hash-chain strip, Verify with a sweep or the broken link, event details, tamper demo on a copy | ui/src/screens/Audit.tsx, components/ChainStrip.tsx | built (Prompt 18) |
 | Demo: the ten steps with narration, Run, real CLI output, a matching live view, presenter mode (arrows, R R, Escape) | ui/src/screens/Demo.tsx | built (Prompt 18) |
-| Results | ui/src/screens/Placeholder.tsx | placeholder (P9) |
+| Results | ui/src/screens/Results.tsx | measured fl_bench runs only (results/pilot): erasure timeline, step durations, latency percentiles, write amplification, LSM shape, runs table, empty state (ADR-28) |
 
 Design system: ui/src/design/ (tokens.css, base.css, theme.ts). Dark "strata" by default; the
 light theme is a toggle at the bottom of the sidebar.

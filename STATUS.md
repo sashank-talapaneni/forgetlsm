@@ -1,10 +1,15 @@
 # STATUS
-Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge), P8b (Prompt 17, 17b) and P8c (Prompt 18) and P8d (Prompt 19: Results screen, polish, ADR-28) done. Next: Prompt 19b (README, SQL/NoSQL material).
+Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge), P8b (Prompt 17, 17b) and P8c (Prompt 18) and P8d (Prompt 19: Results screen, polish, ADR-28) and Prompt 19b (SQL/NoSQL material, README, clean checkout, demo checklist; ADR-29) done. Next: Prompt 20 (experiments; team decision when to run).
 Standing working rules are in CLAUDE.md "Working rules".
 
 ## CORE FREEZE (2026-11-20, commit 9197817)
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
+
+## Prompt 19b part 2 (2026-11-20): README, clean-checkout check, demo checklist
+- README.md rewritten: what ForgetLSM is, status, build, demo, tests, PostgreSQL, bridge, UI, benchmarks, repository map, limits.
+- docs/DEMO_CHECKLIST.md: start PostgreSQL, bridge and UI; what each of the ten presenter steps must show; what to do when something fails (fallback: make demo).
+- Clean checkout (fresh clone of 8efef98 in the scratchpad, removed afterwards): python venv OK; `make test` rc 0 in 562 s including the RocksDB source build (265 passed, `ui` skipped because ui/node_modules appears only with make ui-install / ui-build); `make demo` PASS; `make ui-build` OK; afterwards ctest demo, catalogue, bridge, ui 4/4 passed in the clone; git status clean. Nothing needed fixing.
 
 ## Prompt 19b part 3 (2026-11-20): catalogue constraints, SQL queries, NoSQL operations (ADR-29)
 - analysis/schema.sql: 25 named constraints (DO block, added when missing); ctest catalogue checks 31 constraints and 17 rejected bad rows.
@@ -34,9 +39,9 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/demo and press → ten times; then #/erasure and #/audit (Verify, Tamper demo).
 
 ## Next 3 steps (Prompt 19b)
-1. Part 2: README.md at the repository root.
-2. Clean-checkout check (fresh clone: build, make test, make demo, make ui-build), then remove the clone.
-3. docs/DEMO_CHECKLIST.md.
+1. Prompt 20 (docs/PROMPT_PLAN.md): run_all.sh, E1-E3, three runs per cell (long; team decides when; FL_JOBS=3, nice).
+2. Record the backup screencast of `make demo` (docs/demo/), CLAUDE.md "Demo contract".
+3. Reload the catalogue with the experiment runs and rerun `python3 scripts/sql_run.py queries` / `practice` (outputs will change).
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
 - Design system ui/src/design/ (tokens, base components, theme); dark strata default, light toggle; lucide-react icons; fonts bundled (no external URLs in ui/dist).
