@@ -509,7 +509,8 @@ def f8(out):
     metrics = [("all.read_current.p95", "read_current p95", "us", True), ("all.correct.p95", "correct p95", "us", True),
                ("managed_median_us", "managed-file latency (median of completed)", "us", True),
                ("write_amplification", "write amplification", "ratio", False)]
-    for col, (factor, xs, fixed) in enumerate([("subjects", [1000, 10000, 100000], {"versions": 4}),
+    # 100,000 subjects: deferred (future work, not part of this submission; ADR-33), so not on the axis
+    for col, (factor, xs, fixed) in enumerate([("subjects", [1000, 10000], {"versions": 4}),
                                                ("versions", [1, 4, 16], {"subjects": 10000})]):
         for row, (key, title, unit, log) in enumerate(metrics):
             x0, top = 90 + col * 560, 80 + row * 190
@@ -519,7 +520,8 @@ def f8(out):
             s.text(x0, top + 4, "%s vs %s" % (title, factor), size=12, weight=600)
             ax.draw(s, x0, x0 + 480)
             line_chart(s, x0, x0 + 480, ax, xs, ["{:,}".format(x) for x in xs], series)
-    s.text(16, 830, "▲ at the top: censored (fewer than half of the requests clean by T_max), no number.", size=10.5, color="#c62828")
+    s.text(16, 830, "▲ at the top: censored (fewer than half of the requests clean by T_max), no number. "
+           "100,000 subjects: deferred (future work, not part of this submission; ADR-33).", size=10.5, color="#c62828")
     s.legend(90, 846, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "A"])
     s.legend(370, 846, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "B"])
     s.legend(650, 846, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "C"])

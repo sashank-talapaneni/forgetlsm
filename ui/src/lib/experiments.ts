@@ -54,6 +54,8 @@ export interface CellList {
   measured: true;
   cells: Cell[];
   skipped: string[];
+  /** ADR-33: cells deferred to future work (hidden from the charts, listed by name). */
+  deferred?: string[];
 }
 
 export type Unit = 'us' | 'ratio' | 'fraction' | 's' | 'count';
@@ -97,7 +99,7 @@ export const EXPERIMENTS: ExperimentMeta[] = [
   { id: 'E1', question: 'What do the mechanisms cost normal operations?', varies: 'configuration only; no erasure in the measured phase', metric: 'all.read_current.p95' },
   { id: 'E2', question: 'How does erasure latency change with the number of requests?', varies: 'erasure fraction 0.1%, 1%, 5%, 10% of subjects, one burst', metric: 'managed_median_us' },
   { id: 'E3', question: 'How do deadline, budget and coalescing change cleanup?', varies: 'D_cleanup 1 / 5 / 30 s, budget 1 / 2 / 4, coalescing off / on, one at a time (C, D)', metric: 'managed_median_us' },
-  { id: 'E4', question: 'How does data size matter?', varies: 'subjects 1,000 / 10,000 / 100,000; versions per record 1 / 4 / 16, one at a time', metric: 'all.read_current.p95' },
+  { id: 'E4', question: 'How does data size matter?', varies: 'subjects 1,000 / 10,000 (100,000 deferred, future work); versions per record 1 / 4 / 16, one at a time', metric: 'all.read_current.p95' },
   { id: 'E5', question: 'What does cleanup do to foreground traffic?', varies: 'a 5% erasure burst versus no burst', metric: 'burst.read_current.p95' },
   { id: 'E6', question: 'What do history and tombstones do to historical queries?', varies: 'versions per record 1 / 4 / 16; before versus after the burst', metric: 'after.read_bitemporal.p95' },
 ];

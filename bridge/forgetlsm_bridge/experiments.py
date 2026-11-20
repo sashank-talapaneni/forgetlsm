@@ -187,4 +187,14 @@ def cells(base: str, experiment: str) -> dict:
     out.sort(key=lambda c: (c["params"]["subjects"], c["params"]["versions"], c["params"]["erasure_pct"],
                             c["params"]["deadline_s"], c["params"]["budget"], c["params"]["coalesce"],
                             order[c["params"]["config"]]))
-    return {"experiment": experiment, "measured": True, "cells": out, "skipped": skipped}
+    # ADR-33: cells deferred to future work are hidden from the charts and listed by name
+    deferred = []
+    plan = os.path.join(os.path.dirname(os.path.abspath(base)), "run_all", "plan.json")
+    try:
+        for c in json.load(open(plan)):
+            if experiment in c.get("experiments", []) and str(c.get("status", "")).startswith("deferred"):
+                deferred.append(c["cell"])
+    except (OSError, ValueError):
+        pass
+    out = [c for c in out if c["cell"] not in deferred]
+    return {"experiment": experiment, "measured": True, "cells": out, "skipped": skipped, "deferred": deferred}

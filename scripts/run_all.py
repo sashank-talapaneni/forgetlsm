@@ -219,8 +219,27 @@ def is_idle_cell(c):
 SINGLE_AB = {"A_s10000_v4_f5_dl5_b1_c0", "B_s10000_v4_f5_dl5_b1_c0"}
 
 
+DEFERRED = "deferred (future work, not part of this submission)"
+
+
+def is_deferred(c):
+    """ADR-33 item 4: E4 at 100,000 subjects (all configurations) is deferred; `--tier 2c` still runs C/D."""
+    return c["params"]["subjects"] == 100000
+
+
+def plan_status(c):
+    if is_deferred(c):
+        return DEFERRED
+    if planned_runs(c) == 0:
+        return "cut (ADR-33)"
+    return "planned"
+
+
 def planned_runs(c):
-    """Final plan (ADR-33): every A/B erasure-burst cell is cut except the E2 5% cells, which get one run."""
+    """Final plan (ADR-33): every A/B erasure-burst cell is cut except the E2 5% cells, which get one run;
+    the 100,000-subject cells are deferred (0 runs in this submission)."""
+    if is_deferred(c):
+        return 0
     if is_idle_cell(c):
         return 1 if c["cell"] in SINGLE_AB else 0
     return 3
@@ -645,7 +664,8 @@ def measure_idle(seconds):
 
 def order_for(tier, cells, runs, done, recs):
     sup = {(r["cell"], r["run"]) for r in recs if r.get("superseded")}
-    todo = [(c, n) for c in cells if tier_of(c) == tier for n in range(1, min(runs, planned_runs(c)) + 1)
+    want = (lambda c: 3) if tier == "2c" else planned_runs      # 2c: deferred, runnable on request
+    todo = [(c, n) for c in cells if tier_of(c) == tier for n in range(1, min(runs, want(c)) + 1)
             if (c["cell"], n) not in done]
     if tier == "1":       # user order of 2026-11-21 00:45: the redo of the superseded runs first (plan order:
         # E1 A-D, E2 C/D, E3 C deadline 1 s), then the never-run cells (rest of E3, E4 C/D small)
@@ -669,7 +689,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tier", choices=["1", "2ab5", "2c"], default="1",
                     help="1 (default): E1 and E2-E4 C/D below 100,000 subjects with the redo; 2ab5: one A and one B run "
-                    "at the E2 5%% burst; 2c: C/D at 100,000 subjects (hard stop 2026-11-21 20:00). Other A/B cells: cut (ADR-33)")
+                    "at the E2 5%% burst; 2c: C/D at 100,000 subjects, deferred (future work, not part of this submission), runnable on request. Other A/B cells: cut (ADR-33)")
     ap.add_argument("--only", default="E1,E2,E3,E4,E5,E6")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--bin", default=os.environ.get("FL_BENCH", os.path.join(ROOT, "build", "src", "bench", "fl_bench")))
@@ -695,7 +715,7 @@ def main(argv):
     cells = [c for c in plan() if want & set(c["experiments"])]
     full = plan()
     for c in full:
-        c["runs_planned"], c["tier"] = planned_runs(c), tier_of(c)
+        c["runs_planned"], c["tier"], c["status"] = planned_runs(c), tier_of(c), plan_status(c)
     with open(os.path.join(STATE, "plan.json"), "w") as f:
         json.dump(full, f, indent=1)
     todo = order_for(a.tier, cells, a.runs, finished(), records())

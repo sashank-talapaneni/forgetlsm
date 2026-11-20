@@ -48,6 +48,9 @@ def main(argv):
             runs = list(clean.get(c["cell"], {}).values())
             k = len(runs)
             want = c.get("runs_planned", 3)
+            if c.get("status", "").startswith("deferred"):
+                rows.append((exp, c["cell"], "deferred (future work)", "—", "—", "—", "—", str(sup.get(c["cell"], 0))))
+                continue
             if want == 0:
                 rows.append((exp, c["cell"], "not run (cut, see ADR-33)", "—", "—", "—", "—", str(sup.get(c["cell"], 0))))
                 continue

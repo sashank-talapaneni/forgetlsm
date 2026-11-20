@@ -400,6 +400,9 @@ export function ExperimentView({ exp, reload }: { exp: string; reload: number })
             </tbody>
           </table>
         </div>
+        {Array.isArray(data.deferred) && data.deferred.length > 0 && (
+          <p className="faint">Deferred (future work, not part of this submission; ADR-33): {data.deferred.join(', ')}</p>
+        )}
         {(data.skipped ?? []).length > 0 && <p className="faint">Not shown (not a run_all cell name, or unreadable): {data.skipped.join(', ')}</p>}
       </section>
     </div>
