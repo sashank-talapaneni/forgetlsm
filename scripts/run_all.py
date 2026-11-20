@@ -18,8 +18,10 @@ Layout:
 
 Each run: sync and a page-cache drop attempt (without root the drop fails and the run is
 recorded with page_cache_dropped = false), the heat guard (wait while the CPU package is above
-80 C until it is below 70 C; above 85 C during a run: stop it, cool below 70 C, redo it; a run
-stopped twice for heat ends the script with exit 3), then fl_bench under nice -n 10 with
+80 C until it is below 70 C; above 85 C during a run, sustained for three consecutive 5-second
+samples (15 s): stop it, cool below 70 C, redo it; single-sample spikes are logged, not acted on
+(the package jumps to ~96 C for under 5 s on turbo bursts); a run stopped three times for heat,
+i.e. still hot after two cool-downs, ends the script with exit 3), then fl_bench under nice -n 10 with
 --threads FL_JOBS (default 3). An invalid run (unexpected status) is redone up to twice; after
 that it is recorded as invalid and loaded with valid = false, and the script goes on.
 """
@@ -213,10 +215,14 @@ def one_run(bin_, c, trace, n, threads):
             fo.flush()
             proc = subprocess.Popen(cmd, stdout=fo, stderr=subprocess.STDOUT)
             hot = False
+            streak = 0
             while proc.poll() is None:
                 time.sleep(5)
                 t = package_temp()
-                if t is not None and t > ABORT:
+                streak = streak + 1 if (t is not None and t > ABORT) else 0
+                if streak == 1:
+                    log("HEAT spike %.0f C during %s r%d (abort only if sustained 15 s)" % (t, c["cell"], n))
+                if streak >= 3:
                     hot = True
                     proc.terminate()
                     try:
@@ -228,7 +234,7 @@ def one_run(bin_, c, trace, n, threads):
         wall = time.time() - start
         if hot:
             heat += 1
-            log("HEAT abort %s r%d at %.0f C after %d s (heat stop %d)" % (c["cell"], n, t, wall, heat))
+            log("HEAT abort %s r%d: above %.0f C for 15 s (%.0f C) after %d s (heat stop %d)" % (c["cell"], n, ABORT, t, wall, heat))
             if heat > 2:
                 return "heat", wall, heat
             cool_down("redo %s r%d" % (c["cell"], n))
