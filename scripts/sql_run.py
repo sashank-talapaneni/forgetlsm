@@ -30,7 +30,15 @@ def psql(sql, db, schema):
     # stderr into the same pipe, so an error message appears where it happened
     p = subprocess.run(["psql", "-X", "-d", db, "-v", "ON_ERROR_STOP=0", "--pset=pager=off"],
                        input=sql, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-    return re.sub(r"^psql:<stdin>:\d+: ", "", p.stdout, flags=re.M).rstrip("\n")
+    return mask(re.sub(r"^psql:<stdin>:\d+: ", "", p.stdout, flags=re.M).rstrip("\n"))
+
+
+def mask(text):
+    """Replace the user's home folder with /home/user so generated outputs carry no user name."""
+    home = os.path.expanduser("~").rstrip("/")
+    if home and home != "/":
+        text = text.replace(home + "/", "/home/user/")
+    return re.sub(r"/home/(?!user/)[^/\s,)]+/", "/home/user/", text)
 
 
 def cmd_line(db, schema):

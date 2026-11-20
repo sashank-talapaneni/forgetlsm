@@ -34,7 +34,7 @@ today 2027-01-01 (simulated)
 $ forgetlsm insert --ext S000101 --valid-from 2027-01-01 --retention-until 2027-03-31 --payload '{"field":"cgpa","value":8.1}'
 OK record_id 460482969600000000
 $ forgetlsm describe S000101
-S000101  token 3932e7c415ee7eb60d44b84eec9728d2
+S000101  token 9368d05badfdd08c8509e6c56dd57ea1
 record 460482969600000000  retention_until 2027-03-31  policy_class 0
 ```
 
@@ -95,7 +95,7 @@ Extend the CGPA record's retention to 2027-04-30.
 $ forgetlsm retention set --ext S000101 --record 460482969600000000 --until 2027-04-30
 OK
 $ forgetlsm describe S000101
-S000101  token 3932e7c415ee7eb60d44b84eec9728d2
+S000101  token 9368d05badfdd08c8509e6c56dd57ea1
 record 460482969600000000  retention_until 2027-04-30  policy_class 0
 ```
 
@@ -109,7 +109,7 @@ Place a SUBJECT hold (for example, a pending appeal).
 $ forgetlsm hold place --ext S000101 --scope SUBJECT
 OK hold_id 1802217600000001
 $ forgetlsm describe S000101
-S000101  token 3932e7c415ee7eb60d44b84eec9728d2
+S000101  token 9368d05badfdd08c8509e6c56dd57ea1
 record 460482969600000000  retention_until 2027-04-30  policy_class 0
 hold 1802217600000001  SUBJECT  active
 ```
@@ -125,21 +125,21 @@ $ forgetlsm erase request S000101
 OK request_id 1802217600000002
 $ forgetlsm erase status 1802217600000002
 request 1802217600000002  state POSTPONED
-token 3932e7c415ee7eb60d44b84eec9728d2
+token 9368d05badfdd08c8509e6c56dd57ea1
 blocker RETENTION_ACTIVE on record 460482969600000000 (retention_until 2027-04-30)
 blocker HOLD_ACTIVE SUBJECT hold 1802217600000001
 requested_at 2027-02-10T00:00:00.000002Z
 postponed_at 2027-02-10T00:00:00.000003Z
 attempt 0
 $ ls keys/
-3932e7c415ee7eb60d44b84eec9728d2
+9368d05badfdd08c8509e6c56dd57ea1
 $ forgetlsm hold release 1802217600000001
 OK
 $ forgetlsm --hold-cleanup clock advance --to 2027-05-01
 OK today 2027-05-01
 $ forgetlsm --hold-cleanup erase status 1802217600000002
 request 1802217600000002  state CLEANUP_PENDING
-token 3932e7c415ee7eb60d44b84eec9728d2
+token 9368d05badfdd08c8509e6c56dd57ea1
 requested_at 2027-02-10T00:00:00.000002Z
 postponed_at 2027-02-10T00:00:00.000003Z
 authorized_at 2027-05-01T00:00:00.000000Z
@@ -152,7 +152,7 @@ $ ls keys/
 $ forgetlsm --hold-cleanup read --mode current --ext S000101 --record 460482969600000000
 NOT_FOUND: unknown subject
 (exit 1)
-$ forgetlsm --hold-cleanup token-status 3932e7c415ee7eb60d44b84eec9728d2
+$ forgetlsm --hold-cleanup token-status 9368d05badfdd08c8509e6c56dd57ea1
 ERASED request 1802217600000002 state CLEANUP_PENDING erased_at 2027-05-01T00:00:00.000003Z versions_erased 3
 ```
 
@@ -166,11 +166,11 @@ What happened on disk, step by step (spec section 6):
 ## 8. File check
 
 ```text
-$ forgetlsm --hold-cleanup inspect-files 3932e7c415ee7eb60d44b84eec9728d2
+$ forgetlsm --hold-cleanup inspect-files 9368d05badfdd08c8509e6c56dd57ea1
 SST_HITS  hits 1  files_scanned 1  entries_scanned 1  external_id not known to this process
 $ forgetlsm erase status 1802217600000002
 request 1802217600000002  state COMPLETED
-token 3932e7c415ee7eb60d44b84eec9728d2
+token 9368d05badfdd08c8509e6c56dd57ea1
 requested_at 2027-02-10T00:00:00.000002Z
 postponed_at 2027-02-10T00:00:00.000003Z
 authorized_at 2027-05-01T00:00:00.000000Z
@@ -180,8 +180,8 @@ tombstoned_at 2027-05-01T00:00:00.000003Z
 completed_at 2027-05-01T00:00:00.000004Z
 attempt 0
 $ forgetlsm --json log events --after-seq 12
-{"message":"","ok":true,"result":{"events":[{"details":{"duration_us":285,"entries_scanned":0,"external_id_checked":false,"files_scanned":1,"hits":0},"event_type":"CLEANUP_COMPLETED","hash":"a3d55784b8815ebbe7223c54e221ad33cbc415cec0f2b6db99216e67509350e9","prev_hash":"0e2003d537018a085c7b700e4fb45fe2f6f0d0b87db768da59a661051ae25fb2","real_time":1795189468824015,"request_id":1802217600000002,"seq":13,"token":"3932e7c415ee7eb60d44b84eec9728d2"}]},"status":"OK","text":"1 event(s)"}
-$ forgetlsm inspect-files 3932e7c415ee7eb60d44b84eec9728d2
+{"message":"","ok":true,"result":{"events":[{"details":{"duration_us":277,"entries_scanned":0,"external_id_checked":false,"files_scanned":1,"hits":0},"event_type":"CLEANUP_COMPLETED","hash":"a7a1120d86586a2a9940982a932600aa683171884e05fd4e5bf1242ca5ec53c8","prev_hash":"5960035bc23cf23a657e135fb757c8079fcdf83925d4a432325413123d4934b0","real_time":1795192185942318,"request_id":1802217600000002,"seq":13,"token":"9368d05badfdd08c8509e6c56dd57ea1"}]},"status":"OK","text":"1 event(s)"}
+$ forgetlsm inspect-files 9368d05badfdd08c8509e6c56dd57ea1
 PASS  hits 0  files_scanned 2  entries_scanned 0  external_id not known to this process
 $ forgetlsm verify-log
 OK (13 events, chain and checkpoint match)

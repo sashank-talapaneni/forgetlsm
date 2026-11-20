@@ -336,7 +336,7 @@ SELECT run_label, requests, completed, censored FROM run WHERE run_label = 'A_10
 SQL
 
 ERROR:  new row for relation "run" violates check constraint "run_completed_plus_censored"
-DETAIL:  Failing row contains (1, A_1000, PILOT, 1, 1, /home/sashank/forgetlsm/results/pilot/trace_1000.jsonl, a956c8b923b2e66acf5e3ba90fb0b19111e2f3fce6a71585bed5a00a8c7b2d7a, 42, 3, 2027-01-01, 600, f, 232776, 0, t, 50, 1, 50, 4.765803, 0.052832, 599.01819, OK events=350, 1, 2026-11-20 21:55:32.196701+05:30).
+DETAIL:  Failing row contains (1, A_1000, PILOT, 1, 1, /home/user/forgetlsm/results/pilot/trace_1000.jsonl, a956c8b923b2e66acf5e3ba90fb0b19111e2f3fce6a71585bed5a00a8c7b2d7a, 42, 3, 2027-01-01, 600, f, 232776, 0, t, 50, 1, 50, 4.765803, 0.052832, 599.01819, OK events=350, 1, 2026-11-20 21:55:32.196701+05:30).
  run_label | requests | completed | censored 
 -----------+----------+-----------+----------
  A_1000    |       50 |         0 |       50

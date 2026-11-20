@@ -11,6 +11,7 @@ IDs (record, hold, request, token) are read from `--json` replies of earlier com
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,14 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "build", "src", "cli", "forgetlsm")
 OUT = os.path.join(ROOT, "docs", "nosql", "operations.md")
+
+
+def mask(text):
+    """Replace the user's home folder with /home/user so the page carries no user name."""
+    home = os.path.expanduser("~").rstrip("/")
+    if home and home != "/":
+        text = text.replace(home + "/", "/home/user/")
+    return re.sub(r"/home/(?!user/)[^/\s,)]+/", "/home/user/", text)
 
 
 class Cli:
@@ -30,7 +39,7 @@ class Cli:
     def run(self, *args, flags=()):
         p = subprocess.run([BIN, *self.dirs, *flags, *args], capture_output=True, text=True)
         shown = " ".join(["forgetlsm", *flags, *(a if " " not in a and "{" not in a else "'%s'" % a for a in args)])
-        out = (p.stdout + p.stderr).rstrip("\n")
+        out = mask((p.stdout + p.stderr).rstrip("\n"))
         if p.returncode:
             out += "\n(exit %d)" % p.returncode
         return "$ %s\n%s" % (shown, out)
