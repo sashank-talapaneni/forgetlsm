@@ -21,13 +21,14 @@ JOIN environment   e USING (environment_id)
 ORDER BY r.run_id;
 SQL
 
-   run_label    | experiment_id | config |   cleanup   | commit  | git_dirty | erasures_completed 
-----------------+---------------+--------+-------------+---------+-----------+--------------------
- D_1000         | PILOT         | D      | prioritized | 69315ab | t         | 50 / 50
- D_10000        | PILOT         | D      | prioritized | 69315ab | t         | 500 / 500
- D_1000_before  | PILOT         | D      | prioritized | f13f9c6 | t         | 50 / 50
- D_10000_before | PILOT         | D      | prioritized | f13f9c6 | t         | 1 / 500
-(4 rows)
+ run_label | experiment_id | config |   cleanup   | commit  | git_dirty | erasures_completed 
+-----------+---------------+--------+-------------+---------+-----------+--------------------
+ A_1000    | PILOT         | A      | background  | 62263d6 | f         | 0 / 50
+ B_1000    | PILOT         | B      | background  | 62263d6 | f         | 0 / 50
+ C_1000    | PILOT         | C      | prioritized | 62263d6 | f         | 50 / 50
+ D_1000    | PILOT         | D      | prioritized | 62263d6 | f         | 50 / 50
+ D_10000   | PILOT         | D      | prioritized | 62263d6 | f         | 500 / 500
+(5 rows)
 
 ====================================================================================================
 -- Q2. GROUP BY with HAVING: final erasure states per run, keeping only states that cover at least 10% of a run's requests.
@@ -43,13 +44,14 @@ HAVING count(*) >= 0.1 * r.requests
 ORDER BY r.run_id, requests DESC;
 SQL
 
-   run_label    |      state      | requests | pct_of_run 
-----------------+-----------------+----------+------------
- D_1000         | COMPLETED       |       50 |      100.0
- D_10000        | COMPLETED       |      500 |      100.0
- D_1000_before  | COMPLETED       |       50 |      100.0
- D_10000_before | CLEANUP_PENDING |      499 |       99.8
-(4 rows)
+ run_label |      state      | requests | pct_of_run 
+-----------+-----------------+----------+------------
+ A_1000    | CLEANUP_PENDING |       50 |      100.0
+ B_1000    | CLEANUP_PENDING |       50 |      100.0
+ C_1000    | COMPLETED       |       50 |      100.0
+ D_1000    | COMPLETED       |       50 |      100.0
+ D_10000   | COMPLETED       |      500 |      100.0
+(5 rows)
 
 ====================================================================================================
 -- Q3. Subquery: requests whose managed-file latency (authorized -> files clean) is above their own run's average.
@@ -68,11 +70,11 @@ GROUP BY r.run_id, r.run_label, r.completed
 ORDER BY r.run_id;
 SQL
 
-   run_label   | slower_than_run_average | completed 
----------------+-------------------------+-----------
- D_1000        |                      32 |        50
- D_10000       |                     238 |       500
- D_1000_before |                      27 |        50
+ run_label | slower_than_run_average | completed 
+-----------+-------------------------+-----------
+ C_1000    |                      31 |        50
+ D_1000    |                      32 |        50
+ D_10000   |                     267 |       500
 (3 rows)
 
 ====================================================================================================
@@ -85,7 +87,7 @@ WITH steps AS (
          (t_authorized  - t_request)     / 1e3 AS eligibility_ms,
          (t_blocked     - t_authorized)  / 1e3 AS block_ms,
          (t_key_removed - t_blocked)     / 1e3 AS key_ms,
-         (t_tombstoned  - t_key_removed) / 1e3 AS tombstone_ms,
+         (t_tombstoned  - coalesce(t_key_removed, t_blocked)) / 1e3 AS tombstone_ms,  -- no key in A and C
          (t_clean       - t_tombstoned)  / 1e3 AS cleanup_ms
   FROM erasure_timeline
   WHERE state = 'COMPLETED'
@@ -103,19 +105,18 @@ GROUP BY r.run_id, r.run_label
 ORDER BY r.run_id;
 SQL
 
-   run_label    | completed | eligibility_ms | block_ms | key_ms | tombstone_ms | cleanup_ms 
-----------------+-----------+----------------+----------+--------+--------------+------------
- D_1000         |        50 |          546.6 |      7.6 |    9.8 |          6.7 |     1796.5
- D_10000        |       500 |         6960.2 |      5.5 |    8.1 |          5.4 |    13198.1
- D_1000_before  |        50 |          548.8 |      8.3 |   12.7 |          8.6 |     1599.7
- D_10000_before |         1 |            7.9 |      9.1 |   10.9 |          8.3 |      483.8
-(4 rows)
+ run_label | completed | eligibility_ms | block_ms | key_ms | tombstone_ms | cleanup_ms 
+-----------+-----------+----------------+----------+--------+--------------+------------
+ C_1000    |        50 |          651.7 |     10.2 |        |         18.2 |     1681.9
+ D_1000    |        50 |          604.5 |      8.6 |   14.4 |          9.9 |     1763.9
+ D_10000   |       500 |        10645.7 |      7.9 |   11.7 |          7.9 |    17927.6
+(3 rows)
 
 ====================================================================================================
--- Q5. Window function (DENSE_RANK): the five slowest completed erasures of each 1,000-subject run.
+-- Q5. Window function (DENSE_RANK): the three slowest completed erasures of each 1,000-subject run (A and B completed none).
 ====================================================================================================
 $ PGOPTIONS='-c search_path=pilot' psql -X -d forgetlsm -v ON_ERROR_STOP=0 --pset=pager=off <<'SQL'
--- Q5. Window function (DENSE_RANK): the five slowest completed erasures of each 1,000-subject run.
+-- Q5. Window function (DENSE_RANK): the three slowest completed erasures of each 1,000-subject run (A and B completed none).
 SELECT run_label, seq, request_id, total_s, rnk
 FROM (
   SELECT r.run_label, t.seq, t.request_id,
@@ -123,25 +124,21 @@ FROM (
          dense_rank() OVER (PARTITION BY t.run_id ORDER BY t.t_clean - t.t_request DESC) AS rnk
   FROM erasure_timeline t
   JOIN run r USING (run_id)
-  WHERE t.state = 'COMPLETED' AND r.run_label LIKE 'D\_1000%' AND r.run_label NOT LIKE 'D\_10000%'
+  WHERE t.state = 'COMPLETED' AND r.run_label LIKE '%\_1000'
 ) x
-WHERE rnk <= 5
+WHERE rnk <= 3
 ORDER BY run_label, rnk;
 SQL
 
-   run_label   |  seq   |    request_id    | total_s | rnk 
----------------+--------+------------------+---------+-----
- D_1000        | 132765 | 1864425600000807 |   4.431 |   1
- D_1000        | 132761 | 1864425600000776 |   3.370 |   2
- D_1000        | 132757 | 1864425600000761 |   3.355 |   3
- D_1000        | 132766 | 1864425600000757 |   3.330 |   4
- D_1000        | 132753 | 1864425600000748 |   3.299 |   5
- D_1000_before | 132766 | 1864512000000095 |   3.090 |   1
- D_1000_before | 132762 | 1864512000000074 |   3.082 |   2
- D_1000_before | 132758 | 1864512000000066 |   3.065 |   3
- D_1000_before | 132739 | 1864425600000681 |   3.042 |   4
- D_1000_before | 132754 | 1864512000000054 |   3.032 |   5
-(10 rows)
+ run_label |  seq   |    request_id    | total_s | rnk 
+-----------+--------+------------------+---------+-----
+ C_1000    | 132765 | 1864425600000979 |   3.911 |   1
+ C_1000    | 132761 | 1864425600000962 |   3.887 |   2
+ C_1000    | 132757 | 1864425600000935 |   3.852 |   3
+ D_1000    | 132766 | 1864598400000020 |   3.136 |   1
+ D_1000    | 132762 | 1864512000000685 |   3.105 |   2
+ D_1000    | 132758 | 1864512000000670 |   3.069 |   3
+(6 rows)
 
 ====================================================================================================
 -- Q6. Window function (LAG): how far apart did files become clean in D_1000? Running difference between consecutive t_clean, first 12.
@@ -161,18 +158,18 @@ SQL
 
   seq   | clean_at_s | since_previous_ms | nth_clean 
 --------+------------+-------------------+-----------
- 132719 |      5.303 |                   |         1
- 132718 |      5.511 |             207.5 |         2
- 132723 |      5.861 |             350.4 |         3
- 132722 |      6.151 |             289.8 |         4
- 132727 |      6.465 |             313.8 |         5
- 132726 |      6.814 |             349.0 |         6
- 132717 |      7.071 |             256.8 |         7
- 132731 |      7.161 |              90.0 |         8
- 132730 |      7.211 |              50.7 |         9
- 132721 |      7.263 |              51.6 |        10
- 132735 |      7.307 |              43.6 |        11
- 132734 |      7.392 |              85.4 |        12
+ 132719 |      5.624 |                   |         1
+ 132723 |      5.879 |             255.0 |         2
+ 132727 |      6.081 |             201.9 |         3
+ 132731 |      6.398 |             317.8 |         4
+ 132735 |      6.723 |             325.1 |         5
+ 132739 |      7.058 |             334.9 |         6
+ 132743 |      7.399 |             340.5 |         7
+ 132747 |      7.692 |             292.6 |         8
+ 132751 |      7.747 |              55.2 |         9
+ 132755 |      7.796 |              49.6 |        10
+ 132759 |      7.844 |              47.9 |        11
+ 132717 |      7.896 |              51.8 |        12
 (12 rows)
 
 ====================================================================================================
@@ -196,13 +193,13 @@ SQL
 
        op        | runs | baseline_p95_us | burst_p95_us | burst_range_us | burst_over_baseline 
 -----------------+------+-----------------+--------------+----------------+---------------------
- advance_clock   |    4 |             4.8 |          6.5 | 4 - 10         |                1.37
- correct         |    4 |           162.5 |       1176.8 | 422 - 2389     |                7.24
- read_bitemporal |    4 |            90.5 |        118.3 | 102 - 133      |                1.31
- read_current    |    4 |            89.8 |        117.5 | 102 - 131      |                1.31
- read_known_at   |    4 |            92.5 |        121.0 | 105 - 134      |                1.31
- read_valid_at   |    4 |            89.8 |        117.3 | 102 - 130      |                1.31
- request_erasure |    4 |         11512.5 |      28797.3 | 27117 - 31021  |                2.50
+ advance_clock   |    5 |             4.6 |          7.4 | 5 - 9          |                1.61
+ correct         |    5 |            98.6 |        606.2 | 262 - 1691     |                6.15
+ read_bitemporal |    5 |            51.8 |         78.8 | 49 - 100       |                1.52
+ read_current    |    5 |            52.0 |         78.4 | 49 - 100       |                1.51
+ read_known_at   |    5 |            53.8 |         80.6 | 51 - 102       |                1.50
+ read_valid_at   |    5 |            52.0 |         78.4 | 49 - 101       |                1.51
+ request_erasure |    5 |         10139.2 |      28090.6 | 22257 - 38454  |                2.77
 (7 rows)
 
 ====================================================================================================
@@ -229,13 +226,14 @@ SELECT * FROM run_erasure_summary ORDER BY run_label;
 SQL
 
 CREATE VIEW
-   run_label    | config | commit  | requests | completed | completion_fraction | managed_median_us | write_amplification 
-----------------+--------+---------+----------+-----------+---------------------+-------------------+---------------------
- D_1000         | D      | 69315ab |       50 |        50 |                   1 |           1822733 |               44.31
- D_10000        | D      | 69315ab |      500 |       500 |                   1 |          13216342 |               87.59
- D_10000_before | D      | f13f9c6 |      500 |         1 |               0.002 |            512031 |               34.98
- D_1000_before  | D      | f13f9c6 |       50 |        50 |                   1 |           1634627 |               37.56
-(4 rows)
+ run_label | config | commit  | requests | completed | completion_fraction | managed_median_us | write_amplification 
+-----------+--------+---------+----------+-----------+---------------------+-------------------+---------------------
+ A_1000    | A      | 62263d6 |       50 |         0 |                   0 |                   |               10.81
+ B_1000    | B      | 62263d6 |       50 |         0 |                   0 |                   |               10.79
+ C_1000    | C      | 62263d6 |       50 |        50 |                   1 |           1709496 |               41.02
+ D_1000    | D      | 62263d6 |       50 |        50 |                   1 |           1798355 |               44.67
+ D_10000   | D      | 62263d6 |      500 |       500 |                   1 |          17962141 |              120.58
+(5 rows)
 
 ====================================================================================================
 -- Q9. Index and query plan: look up one erasure request by its id, before and after an index on request_id.
@@ -244,13 +242,13 @@ $ PGOPTIONS='-c search_path=pilot' psql -X -d forgetlsm -v ON_ERROR_STOP=0 --pse
 -- Q9. Index and query plan: look up one erasure request by its id, before and after an index on request_id.
 BEGIN;  -- the index is rolled back at the end, so every run of this file starts without it
 ANALYZE erasure_timeline;
-EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
+EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
 CREATE INDEX idx_timeline_request_id ON erasure_timeline (request_id);
 ANALYZE erasure_timeline;
-EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
+EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
 EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
-  SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
-SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
+  SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
+SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
 ROLLBACK;
 SQL
 
@@ -259,39 +257,46 @@ ANALYZE
                     QUERY PLAN                     
 ---------------------------------------------------
  Seq Scan on erasure_timeline
-   Filter: (request_id = '1865116800000904'::text)
+   Filter: (request_id = '1864425600000673'::text)
 (2 rows)
 
 CREATE INDEX
 ANALYZE
-                          QUERY PLAN                          
---------------------------------------------------------------
- Index Scan using idx_timeline_request_id on erasure_timeline
-   Index Cond: (request_id = '1865116800000904'::text)
-(2 rows)
+                         QUERY PLAN                          
+-------------------------------------------------------------
+ Bitmap Heap Scan on erasure_timeline
+   Recheck Cond: (request_id = '1864425600000673'::text)
+   ->  Bitmap Index Scan on idx_timeline_request_id
+         Index Cond: (request_id = '1864425600000673'::text)
+(4 rows)
 
-                                      QUERY PLAN                                      
---------------------------------------------------------------------------------------
- Index Scan using idx_timeline_request_id on erasure_timeline (actual rows=2 loops=1)
-   Index Cond: (request_id = '1865116800000904'::text)
-(2 rows)
+                                 QUERY PLAN                                 
+----------------------------------------------------------------------------
+ Bitmap Heap Scan on erasure_timeline (actual rows=2 loops=1)
+   Recheck Cond: (request_id = '1864425600000673'::text)
+   Heap Blocks: exact=2
+   ->  Bitmap Index Scan on idx_timeline_request_id (actual rows=2 loops=1)
+         Index Cond: (request_id = '1864425600000673'::text)
+(5 rows)
 
  run_id |  seq   |      state      
 --------+--------+-----------------
-      2 | 240952 | COMPLETED
-      4 | 241049 | CLEANUP_PENDING
+      2 | 132718 | CLEANUP_PENDING
+      3 | 132733 | COMPLETED
 (2 rows)
 
 ROLLBACK
 
 ====================================================================================================
--- Q10. Transaction with a rollback: drop the two runs from before the ADR-23 fix, see the cascade, then undo it.
+-- Q10. Transaction with a rollback: drop the background-cleanup runs (A, B), see the cascade, then undo it.
 ====================================================================================================
 $ PGOPTIONS='-c search_path=pilot' psql -X -d forgetlsm -v ON_ERROR_STOP=0 --pset=pager=off <<'SQL'
--- Q10. Transaction with a rollback: drop the two runs from before the ADR-23 fix, see the cascade, then undo it.
+-- Q10. Transaction with a rollback: drop the background-cleanup runs (A, B), see the cascade, then undo it.
 BEGIN;
 SELECT count(*) AS runs, (SELECT count(*) FROM erasure_timeline) AS timeline_rows, (SELECT count(*) FROM metric) AS metric_rows FROM run;
-DELETE FROM run WHERE run_label LIKE '%\_before' RETURNING run_id, run_label;
+DELETE FROM run r USING configuration c
+WHERE c.configuration_id = r.configuration_id AND c.cleanup = 'background'
+RETURNING r.run_id, r.run_label;
 SELECT count(*) AS runs, (SELECT count(*) FROM erasure_timeline) AS timeline_rows, (SELECT count(*) FROM metric) AS metric_rows FROM run;
 ROLLBACK;
 SELECT count(*) AS runs, (SELECT count(*) FROM erasure_timeline) AS timeline_rows, (SELECT count(*) FROM metric) AS metric_rows FROM run;
@@ -300,25 +305,25 @@ SQL
 BEGIN
  runs | timeline_rows | metric_rows 
 ------+---------------+-------------
-    4 |          1100 |         423
+    5 |           700 |         496
 (1 row)
 
- run_id |   run_label    
---------+----------------
-      3 | D_1000_before
-      4 | D_10000_before
+ run_id | run_label 
+--------+-----------
+      1 | A_1000
+      2 | B_1000
 (2 rows)
 
 DELETE 2
  runs | timeline_rows | metric_rows 
 ------+---------------+-------------
-    2 |           550 |         212
+    3 |           600 |         308
 (1 row)
 
 ROLLBACK
  runs | timeline_rows | metric_rows 
 ------+---------------+-------------
-    4 |          1100 |         423
+    5 |           700 |         496
 (1 row)
 
 ====================================================================================================
@@ -326,45 +331,49 @@ ROLLBACK
 ====================================================================================================
 $ PGOPTIONS='-c search_path=pilot' psql -X -d forgetlsm -v ON_ERROR_STOP=0 --pset=pager=off <<'SQL'
 -- Q11. Deliberate constraint violation: claim one more completed erasure than fl_bench measured (completed + censored must equal requests).
-UPDATE run SET completed = completed + 1 WHERE run_label = 'D_10000_before';
-SELECT run_label, requests, completed, censored FROM run WHERE run_label = 'D_10000_before';
+UPDATE run SET completed = completed + 1 WHERE run_label = 'A_1000';
+SELECT run_label, requests, completed, censored FROM run WHERE run_label = 'A_1000';
 SQL
 
 ERROR:  new row for relation "run" violates check constraint "run_completed_plus_censored"
-DETAIL:  Failing row contains (4, D_10000_before, PILOT, 1, 3, /home/sashank/forgetlsm/results/pilot/trace_10000.jsonl, a9fd4cd41c81149252a598839963e81f94bb6b116ce54bd47269f622f3159dca, 42, 3, 2027-01-01, 600, f, 341265, 0, t, 500, 2, 499, 48.377508, 0.066744, 597.087082, OK events=76727, 2, 2026-11-20 21:10:42.267064+05:30).
-   run_label    | requests | completed | censored 
-----------------+----------+-----------+----------
- D_10000_before |      500 |         1 |      499
+DETAIL:  Failing row contains (1, A_1000, PILOT, 1, 1, /home/sashank/forgetlsm/results/pilot/trace_1000.jsonl, a956c8b923b2e66acf5e3ba90fb0b19111e2f3fce6a71585bed5a00a8c7b2d7a, 42, 3, 2027-01-01, 600, f, 232776, 0, t, 50, 1, 50, 4.765803, 0.052832, 599.01819, OK events=350, 1, 2026-11-20 21:55:32.196701+05:30).
+ run_label | requests | completed | censored 
+-----------+----------+-----------+----------
+ A_1000    |       50 |         0 |       50
 (1 row)
 
 ====================================================================================================
--- Q12. CTE + self-join: what the ADR-23 fix changed, per subject count (after vs before: completion and write amplification).
+-- Q12. CTE + self-join: what encryption costs at 1,000 subjects, pairing A with B (background cleanup) and C with D (prioritized).
 ====================================================================================================
 $ PGOPTIONS='-c search_path=pilot' psql -X -d forgetlsm -v ON_ERROR_STOP=0 --pset=pager=off <<'SQL'
--- Q12. CTE + self-join: what the ADR-23 fix changed, per subject count (after vs before: completion and write amplification).
-WITH s AS (
-  SELECT r.run_label,
-         regexp_replace(r.run_label, '_before$', '') AS size_label,
-         r.run_label LIKE '%\_before' AS before_fix,
-         r.completed, r.requests,
-         m.value AS write_amplification
+-- Q12. CTE + self-join: what encryption costs at 1,000 subjects, pairing A with B (background cleanup) and C with D (prioritized).
+WITH k AS (
+  SELECT r.run_id, r.run_label, c.cleanup, c.encrypt, r.replay_s, r.completed, r.requests,
+         max(m.value) FILTER (WHERE m.op = '-'            AND m."window" = 'all' AND m.name = 'write_amplification') AS wa,
+         max(m.value) FILTER (WHERE m.op = 'read_current' AND m."window" = 'all' AND m.name = 'p95_us')              AS read_p95_us,
+         max(m.value) FILTER (WHERE m.op = 'correct'      AND m."window" = 'all' AND m.name = 'p95_us')              AS correct_p95_us
   FROM run r
-  JOIN metric m ON m.run_id = r.run_id AND m."window" = 'all' AND m.op = '-' AND m.name = 'write_amplification'
+  JOIN configuration c USING (configuration_id)
+  LEFT JOIN metric m ON m.run_id = r.run_id
+  WHERE r.run_label LIKE '%\_1000'
+  GROUP BY r.run_id, r.run_label, c.cleanup, c.encrypt, r.replay_s, r.completed, r.requests
 )
-SELECT a.size_label,
-       b.completed || '/' || b.requests AS completed_before,
-       a.completed || '/' || a.requests AS completed_after,
-       round(b.write_amplification::numeric, 2) AS wa_before,
-       round(a.write_amplification::numeric, 2) AS wa_after,
-       round((100 * (a.write_amplification / b.write_amplification - 1))::numeric, 1) AS wa_change_pct
-FROM s a
-JOIN s b ON b.size_label = a.size_label AND b.before_fix AND NOT a.before_fix
-ORDER BY a.size_label;
+SELECT p.cleanup,
+       p.run_label || ' -> ' || e.run_label                  AS plain_to_encrypted,
+       round(p.replay_s::numeric, 1) || ' -> ' || round(e.replay_s::numeric, 1) AS replay_s,
+       round((e.replay_s / p.replay_s)::numeric, 2)          AS replay_ratio,
+       p.read_p95_us || ' -> ' || e.read_p95_us              AS read_current_p95_us,
+       p.correct_p95_us || ' -> ' || e.correct_p95_us        AS correct_p95_us,
+       round(p.wa::numeric, 1) || ' -> ' || round(e.wa::numeric, 1) AS write_amplification,
+       p.completed || ' -> ' || e.completed                  AS completed
+FROM k p
+JOIN k e ON e.cleanup = p.cleanup AND e.encrypt AND NOT p.encrypt
+ORDER BY p.cleanup;
 SQL
 
- size_label | completed_before | completed_after | wa_before | wa_after | wa_change_pct 
-------------+------------------+-----------------+-----------+----------+---------------
- D_1000     | 50/50            | 50/50           |     37.56 |    44.31 |          18.0
- D_10000    | 1/500            | 500/500         |     34.98 |    87.59 |         150.4
+   cleanup   | plain_to_encrypted |  replay_s   | replay_ratio | read_current_p95_us | correct_p95_us | write_amplification | completed 
+-------------+--------------------+-------------+--------------+---------------------+----------------+---------------------+-----------
+ background  | A_1000 -> B_1000   | 4.8 -> 10.9 |         2.28 | 46 -> 90            | 122 -> 176     | 10.8 -> 10.8        | 0 -> 0
+ prioritized | C_1000 -> D_1000   | 5.5 -> 11.0 |         1.98 | 53 -> 91            | 197 -> 268     | 41.0 -> 44.7        | 50 -> 50
 (2 rows)
 

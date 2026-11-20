@@ -8,7 +8,7 @@ Use this before and during a live demo. Everything runs locally; nothing is load
 - [ ] `make demo` passes. This is also your fallback (see "If something fails").
 - [ ] `make ui-build` succeeds.
 - [ ] Charge the laptop. Close heavy apps (builds use 3 jobs by design; the laptop overheats on all cores).
-- [ ] Optional, for the Results screen: `ls results/pilot/` shows D_1000, D_10000, D_1000_before, D_10000_before. Without them the Results screen shows its "No measured runs yet" empty state, which is correct but less interesting.
+- [ ] Optional, for the Results screen: `ls results/pilot/` shows A_1000, B_1000, C_1000, D_1000 and D_10000. Without them the Results screen shows its "No measured runs yet" empty state, which is correct but less interesting.
 
 ## Start everything (about 2 minutes)
 
@@ -27,7 +27,7 @@ If the `pilot` schema is missing, reload it (3 seconds):
 ```bash
 psql -d forgetlsm -c 'DROP SCHEMA IF EXISTS pilot CASCADE'
 python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT \
-    results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before
+    results/pilot/A_1000 results/pilot/B_1000 results/pilot/C_1000 results/pilot/D_1000 results/pilot/D_10000
 ```
 
 **2. Bridge + engine** (terminal 2; leave it running)
@@ -52,7 +52,7 @@ Open the URL in the browser at full screen (F11). The bottom bar should say **En
 - [ ] Open the **Demo** screen (`#/demo`). It shows `0/10 run` and step 1 is highlighted.
 - [ ] If anything has been run already, restart: press **R** twice within 2.5 s, or run `curl -s -XPOST localhost:8765/api/demo/0`.
 - [ ] Click the expand icon (top right) for presenter mode.
-- [ ] Look at the **Results** screen once: it should show the four pilot runs, with D_10000 drawn.
+- [ ] Look at the **Results** screen once: it should show the five pilot runs, with D_10000 drawn (the newest).
 
 ## The ten steps (presenter mode: → runs the next step, ← goes back, R R restarts, Esc exits)
 

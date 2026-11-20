@@ -2,7 +2,8 @@
 -- Schema: analysis/schema.sql (six tables). Data: the four pilot runs fl_bench wrote, loaded with
 --   psql -d forgetlsm -c 'DROP SCHEMA IF EXISTS pilot CASCADE'
 --   python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT \
---       results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before
+--       results/pilot/A_1000 results/pilot/B_1000 results/pilot/C_1000 results/pilot/D_1000 results/pilot/D_10000
+-- (five pilot runs on commit 62263d6: 1,000 subjects in A, B, C and D, 10,000 subjects in D)
 -- Run all twelve and record the real outputs:  python3 scripts/sql_run.py queries  (-> docs/sql/outputs.txt)
 -- Each "-- Qn." part runs in its own psql session with search_path = pilot.
 
@@ -47,7 +48,7 @@ WITH steps AS (
          (t_authorized  - t_request)     / 1e3 AS eligibility_ms,
          (t_blocked     - t_authorized)  / 1e3 AS block_ms,
          (t_key_removed - t_blocked)     / 1e3 AS key_ms,
-         (t_tombstoned  - t_key_removed) / 1e3 AS tombstone_ms,
+         (t_tombstoned  - coalesce(t_key_removed, t_blocked)) / 1e3 AS tombstone_ms,  -- no key in A and C
          (t_clean       - t_tombstoned)  / 1e3 AS cleanup_ms
   FROM erasure_timeline
   WHERE state = 'COMPLETED'
@@ -64,7 +65,7 @@ JOIN run r USING (run_id)
 GROUP BY r.run_id, r.run_label
 ORDER BY r.run_id;
 
--- Q5. Window function (DENSE_RANK): the five slowest completed erasures of each 1,000-subject run.
+-- Q5. Window function (DENSE_RANK): the three slowest completed erasures of each 1,000-subject run (A and B completed none).
 SELECT run_label, seq, request_id, total_s, rnk
 FROM (
   SELECT r.run_label, t.seq, t.request_id,
@@ -72,9 +73,9 @@ FROM (
          dense_rank() OVER (PARTITION BY t.run_id ORDER BY t.t_clean - t.t_request DESC) AS rnk
   FROM erasure_timeline t
   JOIN run r USING (run_id)
-  WHERE t.state = 'COMPLETED' AND r.run_label LIKE 'D\_1000%' AND r.run_label NOT LIKE 'D\_10000%'
+  WHERE t.state = 'COMPLETED' AND r.run_label LIKE '%\_1000'
 ) x
-WHERE rnk <= 5
+WHERE rnk <= 3
 ORDER BY run_label, rnk;
 
 -- Q6. Window function (LAG): how far apart did files become clean in D_1000? Running difference between consecutive t_clean, first 12.
@@ -123,43 +124,49 @@ SELECT * FROM run_erasure_summary ORDER BY run_label;
 -- Q9. Index and query plan: look up one erasure request by its id, before and after an index on request_id.
 BEGIN;  -- the index is rolled back at the end, so every run of this file starts without it
 ANALYZE erasure_timeline;
-EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
+EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
 CREATE INDEX idx_timeline_request_id ON erasure_timeline (request_id);
 ANALYZE erasure_timeline;
-EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
+EXPLAIN (COSTS OFF) SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
 EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
-  SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
-SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1865116800000904';
+  SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
+SELECT run_id, seq, state FROM erasure_timeline WHERE request_id = '1864425600000673';
 ROLLBACK;
 
--- Q10. Transaction with a rollback: drop the two runs from before the ADR-23 fix, see the cascade, then undo it.
+-- Q10. Transaction with a rollback: drop the background-cleanup runs (A, B), see the cascade, then undo it.
 BEGIN;
 SELECT count(*) AS runs, (SELECT count(*) FROM erasure_timeline) AS timeline_rows, (SELECT count(*) FROM metric) AS metric_rows FROM run;
-DELETE FROM run WHERE run_label LIKE '%\_before' RETURNING run_id, run_label;
+DELETE FROM run r USING configuration c
+WHERE c.configuration_id = r.configuration_id AND c.cleanup = 'background'
+RETURNING r.run_id, r.run_label;
 SELECT count(*) AS runs, (SELECT count(*) FROM erasure_timeline) AS timeline_rows, (SELECT count(*) FROM metric) AS metric_rows FROM run;
 ROLLBACK;
 SELECT count(*) AS runs, (SELECT count(*) FROM erasure_timeline) AS timeline_rows, (SELECT count(*) FROM metric) AS metric_rows FROM run;
 
 -- Q11. Deliberate constraint violation: claim one more completed erasure than fl_bench measured (completed + censored must equal requests).
-UPDATE run SET completed = completed + 1 WHERE run_label = 'D_10000_before';
-SELECT run_label, requests, completed, censored FROM run WHERE run_label = 'D_10000_before';
+UPDATE run SET completed = completed + 1 WHERE run_label = 'A_1000';
+SELECT run_label, requests, completed, censored FROM run WHERE run_label = 'A_1000';
 
--- Q12. CTE + self-join: what the ADR-23 fix changed, per subject count (after vs before: completion and write amplification).
-WITH s AS (
-  SELECT r.run_label,
-         regexp_replace(r.run_label, '_before$', '') AS size_label,
-         r.run_label LIKE '%\_before' AS before_fix,
-         r.completed, r.requests,
-         m.value AS write_amplification
+-- Q12. CTE + self-join: what encryption costs at 1,000 subjects, pairing A with B (background cleanup) and C with D (prioritized).
+WITH k AS (
+  SELECT r.run_id, r.run_label, c.cleanup, c.encrypt, r.replay_s, r.completed, r.requests,
+         max(m.value) FILTER (WHERE m.op = '-'            AND m."window" = 'all' AND m.name = 'write_amplification') AS wa,
+         max(m.value) FILTER (WHERE m.op = 'read_current' AND m."window" = 'all' AND m.name = 'p95_us')              AS read_p95_us,
+         max(m.value) FILTER (WHERE m.op = 'correct'      AND m."window" = 'all' AND m.name = 'p95_us')              AS correct_p95_us
   FROM run r
-  JOIN metric m ON m.run_id = r.run_id AND m."window" = 'all' AND m.op = '-' AND m.name = 'write_amplification'
+  JOIN configuration c USING (configuration_id)
+  LEFT JOIN metric m ON m.run_id = r.run_id
+  WHERE r.run_label LIKE '%\_1000'
+  GROUP BY r.run_id, r.run_label, c.cleanup, c.encrypt, r.replay_s, r.completed, r.requests
 )
-SELECT a.size_label,
-       b.completed || '/' || b.requests AS completed_before,
-       a.completed || '/' || a.requests AS completed_after,
-       round(b.write_amplification::numeric, 2) AS wa_before,
-       round(a.write_amplification::numeric, 2) AS wa_after,
-       round((100 * (a.write_amplification / b.write_amplification - 1))::numeric, 1) AS wa_change_pct
-FROM s a
-JOIN s b ON b.size_label = a.size_label AND b.before_fix AND NOT a.before_fix
-ORDER BY a.size_label;
+SELECT p.cleanup,
+       p.run_label || ' -> ' || e.run_label                  AS plain_to_encrypted,
+       round(p.replay_s::numeric, 1) || ' -> ' || round(e.replay_s::numeric, 1) AS replay_s,
+       round((e.replay_s / p.replay_s)::numeric, 2)          AS replay_ratio,
+       p.read_p95_us || ' -> ' || e.read_p95_us              AS read_current_p95_us,
+       p.correct_p95_us || ' -> ' || e.correct_p95_us        AS correct_p95_us,
+       round(p.wa::numeric, 1) || ' -> ' || round(e.wa::numeric, 1) AS write_amplification,
+       p.completed || ' -> ' || e.completed                  AS completed
+FROM k p
+JOIN k e ON e.cleanup = p.cleanup AND e.encrypt AND NOT p.encrypt
+ORDER BY p.cleanup;

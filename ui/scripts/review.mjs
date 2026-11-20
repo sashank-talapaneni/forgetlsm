@@ -160,6 +160,18 @@ for (const [w, h] of [
   await shot(`round${round}-${w}-results-tooltip`, 400);
 }
 
+// Results: a censored run (A_1000, background cleanup), if present
+await page.setViewportSize({ width: 1440, height: 900 });
+await go('results');
+await page.locator('figure').first().waitFor({ timeout: 30000 });
+const a = page.getByRole('button', { name: 'A_1000' });
+if (await a.count()) {
+  await a.click();
+  await page.locator('svg.gantt').waitFor({ timeout: 30000 });
+  await page.locator('svg.gantt').evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await shot(`round${round}-1440-results-A_1000`);
+}
+
 // ---------- 3. Results empty state ----------
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.route('**/api/results/PILOT', (route) => route.continue({ url: `${BASE}/api/results/E6` }));

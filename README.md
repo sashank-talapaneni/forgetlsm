@@ -86,12 +86,12 @@ sudo -u postgres createuser --superuser "$USER"     # lets psql connect as you (
 createdb forgetlsm
 ```
 
-Load the pilot runs (`results/` is not in git; `scripts/pilot.sh 1000 10000` makes new ones):
+Load the pilot runs (`results/` is not in git; `PILOT_CONFIGS="A B C D" scripts/pilot.sh 1000` and `scripts/pilot.sh 10000` make new ones; A and B take about 10 minutes each because their erasures run to the 600 s limit):
 
 ```bash
 psql -d forgetlsm -c 'DROP SCHEMA IF EXISTS pilot CASCADE'
 python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT \
-    results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before
+    results/pilot/A_1000 results/pilot/B_1000 results/pilot/C_1000 results/pilot/D_1000 results/pilot/D_10000
 PGOPTIONS='-c search_path=pilot' psql -d forgetlsm
 ```
 

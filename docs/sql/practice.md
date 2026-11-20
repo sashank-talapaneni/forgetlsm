@@ -1,15 +1,15 @@
 # SQL practice set (ForgetLSM results catalogue)
 
-Twenty exercises on the six-table catalogue (`analysis/schema.sql`), easiest first: SELECT and WHERE, joins, aggregates, GROUP BY and HAVING, subqueries, set operations, window functions, views, DDL, DML, transactions. The data is the four real pilot runs fl_bench wrote (`results/pilot/D_1000`, `D_10000`, `D_1000_before`, `D_10000_before`), loaded into schema `pilot` of database `forgetlsm`.
+Twenty exercises on the six-table catalogue (`analysis/schema.sql`), easiest first: SELECT and WHERE, joins, aggregates, GROUP BY and HAVING, subqueries, set operations, window functions, views, DDL, DML, transactions. The data is the five real pilot runs fl_bench wrote on commit 62263d6 (1,000 subjects in each of configurations A, B, C and D, and 10,000 subjects in D: `results/pilot/A_1000` ... `D_10000`), loaded into schema `pilot` of database `forgetlsm`. In A and B (background cleanup) no erasure reached COMPLETED within the 600 s limit, which several exercises use.
 
 Every answer was run against that database by `scripts/sql_run.py practice`. The text block under each answer is psql's real output, pasted by the script, not typed by hand. Exercises that change data run inside `BEGIN ... ROLLBACK`, so the catalogue stays as loaded and the file can be regenerated.
 
 Set up and rerun:
 
 ```
-psql -d forgetlsm -c 'DROP SCHEMA IF EXISTS pilot CASCADE'     # fresh schema: run_id 1-4 as below
+psql -d forgetlsm -c 'DROP SCHEMA IF EXISTS pilot CASCADE'     # fresh schema: run_id 1-5 as below
 python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT \
-    results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before
+    results/pilot/A_1000 results/pilot/B_1000 results/pilot/C_1000 results/pilot/D_1000 results/pilot/D_10000
 python3 scripts/sql_run.py practice          # reruns every answer, rewrites the output blocks
 PGOPTIONS='-c search_path=pilot' psql -d forgetlsm   # to try your own answers
 ```
@@ -44,10 +44,11 @@ WHERE completed < requests;
 ```
 
 ```text
-   run_label    | requests | completed 
-----------------+----------+-----------
- D_10000_before |      500 |         1
-(1 row)
+ run_label | requests | completed 
+-----------+----------+-----------
+ A_1000    |       50 |         0
+ B_1000    |       50 |         0
+(2 rows)
 ```
 
 ### 2. The three slowest replays
@@ -64,11 +65,11 @@ LIMIT 3;
 ```
 
 ```text
-   run_label    | replay_s 
-----------------+----------
- D_10000_before |     48.4
- D_10000        |     45.7
- D_1000         |     13.0
+ run_label | replay_s 
+-----------+----------
+ D_10000   |     53.3
+ D_1000    |     11.0
+ B_1000    |     10.9
 (3 rows)
 ```
 
@@ -89,17 +90,19 @@ ORDER BY wait_s;
 ```text
   seq   | wait_s 
 --------+--------
- 132745 |   1.02
- 132763 |   1.05
- 132758 |   1.07
- 132762 |   1.10
- 132749 |   1.10
- 132753 |   1.14
- 132766 |   1.15
- 132757 |   1.17
- 132761 |   1.20
- 132765 |   1.22
-(10 rows)
+ 132765 |   1.01
+ 132726 |   1.02
+ 132730 |   1.05
+ 132734 |   1.08
+ 132738 |   1.12
+ 132742 |   1.15
+ 132746 |   1.20
+ 132750 |   1.23
+ 132754 |   1.26
+ 132758 |   1.28
+ 132762 |   1.32
+ 132766 |   1.34
+(12 rows)
 ```
 
 ## Part B: Joins
@@ -118,13 +121,14 @@ ORDER BY r.run_id;
 ```
 
 ```text
-   run_label    | config | encrypt |   cleanup   
-----------------+--------+---------+-------------
- D_1000         | D      | t       | prioritized
- D_10000        | D      | t       | prioritized
- D_1000_before  | D      | t       | prioritized
- D_10000_before | D      | t       | prioritized
-(4 rows)
+ run_label | config | encrypt |   cleanup   
+-----------+--------+---------+-------------
+ A_1000    | A      | f       | background
+ B_1000    | B      | t       | background
+ C_1000    | C      | f       | prioritized
+ D_1000    | D      | t       | prioritized
+ D_10000   | D      | t       | prioritized
+(5 rows)
 ```
 
 ### 5. Three-table join
@@ -142,13 +146,14 @@ ORDER BY r.run_id;
 ```
 
 ```text
-   run_label    | config | commit  | git_dirty 
-----------------+--------+---------+-----------
- D_1000         | D      | 69315ab | t
- D_10000        | D      | 69315ab | t
- D_1000_before  | D      | f13f9c6 | t
- D_10000_before | D      | f13f9c6 | t
-(4 rows)
+ run_label | config | commit  | git_dirty 
+-----------+--------+---------+-----------
+ A_1000    | A      | 62263d6 | f
+ B_1000    | B      | 62263d6 | f
+ C_1000    | C      | 62263d6 | f
+ D_1000    | D      | 62263d6 | f
+ D_10000   | D      | 62263d6 | f
+(5 rows)
 ```
 
 ### 6. Outer join: experiments with no runs yet
@@ -174,7 +179,7 @@ ORDER BY x.experiment_id;
  E4            |    0
  E5            |    0
  E6            |    0
- PILOT         |    4
+ PILOT         |    5
 (7 rows)
 ```
 
@@ -200,13 +205,14 @@ ORDER BY r.run_id;
 ```
 
 ```text
-   run_label    | requests | completed | avg_total_s 
-----------------+----------+-----------+-------------
- D_1000         |       50 |        50 |        2.15
- D_10000        |      500 |       500 |       19.87
- D_1000_before  |       50 |        50 |        2.15
- D_10000_before |      500 |         1 |        0.52
-(4 rows)
+ run_label | requests | completed | avg_total_s 
+-----------+----------+-----------+-------------
+ A_1000    |       50 |         0 |            
+ B_1000    |       50 |         0 |            
+ C_1000    |       50 |        50 |        2.38
+ D_1000    |       50 |        50 |        2.09
+ D_10000   |      500 |       500 |       27.19
+(5 rows)
 ```
 
 ### 8. GROUP BY with HAVING
@@ -225,11 +231,10 @@ ORDER BY r.run_label, t.state;
 ```
 
 ```text
-   run_label    |      state      |  n  
-----------------+-----------------+-----
- D_10000        | COMPLETED       | 500
- D_10000_before | CLEANUP_PENDING | 499
-(2 rows)
+ run_label |   state   |  n  
+-----------+-----------+-----
+ D_10000   | COMPLETED | 500
+(1 row)
 ```
 
 ### 9. Aggregates over the metric table
@@ -253,11 +258,11 @@ ORDER BY total_ops DESC;
 ```text
        op        | min_p95_us | max_p95_us | total_ops 
 -----------------+------------+------------+-----------
- read_current    |         98 |        118 |    359852
- read_valid_at   |         98 |        118 |    143688
- read_bitemporal |         99 |        120 |    143436
- correct         |        243 |       1618 |     80934
- read_known_at   |        102 |        122 |     72090
+ read_current    |         46 |         91 |    449857
+ read_valid_at   |         46 |         91 |    179556
+ read_bitemporal |         47 |         91 |    179139
+ correct         |        122 |        824 |    101208
+ read_known_at   |         48 |         93 |     90240
 (5 rows)
 ```
 
@@ -277,11 +282,10 @@ ORDER BY replay_s DESC;
 ```
 
 ```text
-   run_label    | replay_s 
-----------------+----------
- D_10000_before |     48.4
- D_10000        |     45.7
-(2 rows)
+ run_label | replay_s 
+-----------+----------
+ D_10000   |     53.3
+(1 row)
 ```
 
 ### 11. NOT EXISTS
@@ -327,16 +331,15 @@ ORDER BY r.run_id;
 ```
 
 ```text
-   run_label    |  seq   | cleanup_s 
-----------------+--------+-----------
- D_1000         | 132765 |      3.17
- D_10000        | 240797 |     17.00
- D_1000_before  | 132739 |      2.66
- D_10000_before | 240757 |      0.48
-(4 rows)
+ run_label |  seq   | cleanup_s 
+-----------+--------+-----------
+ C_1000    | 132761 |      2.49
+ D_1000    | 132747 |      1.89
+ D_10000   | 240814 |     21.99
+(3 rows)
 ```
 
-The run where only one request completed still has a row: the maximum is taken over the requests that have a `t_clean`; the others are NULL and `max` ignores them.
+A and B have no row: none of their requests has a `t_clean`, so the subquery's `max` is NULL and the comparison with NULL is never true.
 
 ### 13. Set operations
 
@@ -394,18 +397,19 @@ ORDER BY run_id;
 ```
 
 ```text
-   run_label    | completed | requests |     outcome      
-----------------+-----------+----------+------------------
- D_1000         |        50 |       50 | all completed
- D_10000        |       500 |      500 | all completed
- D_1000_before  |        50 |       50 | all completed
- D_10000_before |         1 |      500 | partly completed
-(4 rows)
+ run_label | completed | requests |    outcome     
+-----------+-----------+----------+----------------
+ A_1000    |         0 |       50 | none completed
+ B_1000    |         0 |       50 | none completed
+ C_1000    |        50 |       50 | all completed
+ D_1000    |        50 |       50 | all completed
+ D_10000   |       500 |      500 | all completed
+(5 rows)
 ```
 
 ### 15. CTE with an ordered-set aggregate
 
-Using a CTE that computes the five step durations per request, show for each run the median of each step in milliseconds (one decimal). Use only completed requests.
+Using a CTE that computes the five step durations per request, show for each run the median of each step in milliseconds (one decimal). Use only completed requests. Without a key (configuration C) the tombstone step starts at the block.
 
 **Answer**
 
@@ -415,7 +419,7 @@ WITH steps AS (
          t_authorized  - t_request     AS eligibility,
          t_blocked     - t_authorized  AS block,
          t_key_removed - t_blocked     AS key_removal,
-         t_tombstoned  - t_key_removed AS tombstone,
+         t_tombstoned  - coalesce(t_key_removed, t_blocked) AS tombstone,
          t_clean       - t_tombstoned  AS cleanup
   FROM erasure_timeline
   WHERE state = 'COMPLETED'
@@ -433,16 +437,15 @@ ORDER BY r.run_id;
 ```
 
 ```text
-   run_label    | eligibility_ms | block_ms | key_ms | tombstone_ms | cleanup_ms 
-----------------+----------------+----------+--------+--------------+------------
- D_1000         |          562.3 |      7.7 |    9.9 |          6.8 |     1814.4
- D_10000        |         6968.8 |      5.5 |    8.1 |          5.4 |    13204.5
- D_1000_before  |          566.8 |      8.3 |   12.7 |          8.6 |     1611.4
- D_10000_before |            7.9 |      9.1 |   10.9 |          8.3 |      483.8
-(4 rows)
+ run_label | eligibility_ms | block_ms | key_ms | tombstone_ms | cleanup_ms 
+-----------+----------------+----------+--------+--------------+------------
+ C_1000    |          670.0 |     10.2 |        |         18.5 |     1682.4
+ D_1000    |          628.6 |      8.6 |   14.5 |          9.9 |     1767.1
+ D_10000   |        10655.7 |      7.9 |   11.7 |          7.9 |    17939.6
+(3 rows)
 ```
 
-`percentile_cont` interpolates between the two middle values; the catalogue's `metric` table uses nearest rank instead, so the two can differ slightly. `D_10000_before` has only one completed request, so its "medians" are that one request's durations.
+`percentile_cont` interpolates between the two middle values; the catalogue's `metric` table uses nearest rank instead, so the two can differ slightly. Configuration C has no key, so `t_key_removed` is NULL, `key_ms` is NULL (an aggregate ignores NULLs, and a group of only NULLs gives NULL), and the tombstone step is measured from the block with `coalesce`. A and B have no completed request, so they have no row.
 
 ### 16. RANK: the three slowest erasures per run
 
@@ -465,19 +468,18 @@ ORDER BY run_label, rnk;
 ```
 
 ```text
-   run_label    |  seq   | total_s | rnk 
-----------------+--------+---------+-----
- D_1000         | 132765 |    4.43 |   1
- D_1000         | 132761 |    3.37 |   2
- D_1000         | 132757 |    3.36 |   3
- D_10000        | 241252 |   23.18 |   1
- D_10000        | 241248 |   23.17 |   2
- D_10000        | 241244 |   23.16 |   3
- D_10000_before | 240757 |    0.52 |   1
- D_1000_before  | 132766 |    3.09 |   1
- D_1000_before  | 132762 |    3.08 |   2
- D_1000_before  | 132758 |    3.06 |   3
-(10 rows)
+ run_label |  seq   | total_s | rnk 
+-----------+--------+---------+-----
+ C_1000    | 132765 |    3.91 |   1
+ C_1000    | 132761 |    3.89 |   2
+ C_1000    | 132757 |    3.85 |   3
+ D_1000    | 132766 |    3.14 |   1
+ D_1000    | 132762 |    3.10 |   2
+ D_1000    | 132758 |    3.07 |   3
+ D_10000   | 241252 |   31.42 |   1
+ D_10000   | 241248 |   31.40 |   2
+ D_10000   | 241244 |   31.39 |   3
+(9 rows)
 ```
 
 A window function cannot appear in `WHERE` of the same query level, so the ranking is done in a subquery and filtered outside.
@@ -501,16 +503,16 @@ LIMIT 10;
 ```text
   seq   | requested_at_s | gap_ms 
 --------+----------------+--------
- 132719 |          4.992 |       
- 132718 |          5.003 |   11.1
- 132723 |          5.004 |    1.5
- 132722 |          5.009 |    4.7
- 132727 |          5.012 |    3.3
- 132726 |          5.024 |   12.1
- 132717 |          5.026 |    2.1
- 132731 |          5.031 |    4.7
- 132730 |          5.040 |    9.3
- 132721 |          5.044 |    3.3
+ 132719 |          5.311 |       
+ 132723 |          5.319 |    8.2
+ 132727 |          5.329 |   10.1
+ 132731 |          5.343 |   13.4
+ 132735 |          5.356 |   13.3
+ 132739 |          5.370 |   14.3
+ 132743 |          5.384 |   14.0
+ 132747 |          5.404 |   19.9
+ 132751 |          5.420 |   15.9
+ 132755 |          5.437 |   16.9
 (10 rows)
 ```
 
@@ -538,16 +540,16 @@ ORDER BY t_clean;
 ```text
  clean_at_s | clean_so_far | fraction 
 ------------+--------------+----------
-       6.46 |            5 |     0.10
-       7.26 |           10 |     0.20
-       7.57 |           15 |     0.30
-       7.82 |           20 |     0.40
-       8.10 |           25 |     0.50
-       8.36 |           30 |     0.60
-       8.56 |           35 |     0.70
-      11.14 |           40 |     0.80
-      11.63 |           45 |     0.90
-      11.80 |           50 |     1.00
+       6.72 |            5 |     0.10
+       7.80 |           10 |     0.20
+       8.05 |           15 |     0.30
+       8.29 |           20 |     0.40
+       8.53 |           25 |     0.50
+       8.77 |           30 |     0.60
+       9.00 |           35 |     0.70
+       9.94 |           40 |     0.80
+      10.45 |           45 |     0.90
+      10.69 |           50 |     1.00
 (10 rows)
 ```
 
@@ -586,8 +588,8 @@ CREATE TABLE run_note (
 );
 
 INSERT INTO run_note (run_id, severity, note)
-SELECT run_id, 'warning', 'before the ADR-23 fix: 1 of 500 erasures completed'
-FROM run WHERE run_label = 'D_10000_before';
+SELECT run_id, 'warning', 'background cleanup: 0 of 50 erasures completed within 600 s'
+FROM run WHERE run_label = 'A_1000';
 
 SAVEPOINT before_bad_insert;
 INSERT INTO run_note (run_id, severity, note)
@@ -603,23 +605,24 @@ ROLLBACK;
 ```text
 BEGIN
 CREATE VIEW
-   run_label    | config | commit  | completion | write_amplification 
-----------------+--------+---------+------------+---------------------
- D_1000         | D      | 69315ab |      1.000 |               44.31
- D_10000        | D      | 69315ab |      1.000 |               87.59
- D_10000_before | D      | f13f9c6 |      0.002 |               34.98
- D_1000_before  | D      | f13f9c6 |      1.000 |               37.56
-(4 rows)
+ run_label | config | commit  | completion | write_amplification 
+-----------+--------+---------+------------+---------------------
+ A_1000    | A      | 62263d6 |      0.000 |               10.81
+ B_1000    | B      | 62263d6 |      0.000 |               10.79
+ C_1000    | C      | 62263d6 |      1.000 |               41.02
+ D_1000    | D      | 62263d6 |      1.000 |               44.67
+ D_10000   | D      | 62263d6 |      1.000 |              120.58
+(5 rows)
 
 CREATE TABLE
 INSERT 0 1
 SAVEPOINT
 ERROR:  new row for relation "run_note" violates check constraint "run_note_severity_check"
-DETAIL:  Failing row contains (2, 1, urgent, not an allowed severity).
+DETAIL:  Failing row contains (2, 4, urgent, not an allowed severity).
 ROLLBACK
- note_id |   run_label    | severity |                        note                        
----------+----------------+----------+----------------------------------------------------
-       1 | D_10000_before | warning  | before the ADR-23 fix: 1 of 500 erasures completed
+ note_id | run_label | severity |                            note                             
+---------+-----------+----------+-------------------------------------------------------------
+       1 | A_1000    | warning  | background cleanup: 0 of 50 erasures completed within 600 s
 (1 row)
 
 ROLLBACK
@@ -627,17 +630,17 @@ ROLLBACK
 
 ### 20. DML in a transaction: UPDATE, DELETE with cascade, savepoint, rollback
 
-In one transaction: mark the two `_before` runs as not valid with an UPDATE; set a savepoint; delete the run `D_10000_before` and count how many timeline and metric rows went with it (ON DELETE CASCADE); roll back to the savepoint and count again; finally roll back everything and check that nothing changed.
+In one transaction: mark the two runs whose names end in `_1000` and that completed no erasure as not valid with an UPDATE; set a savepoint; delete the run `B_1000` and count how many timeline and metric rows went with it (ON DELETE CASCADE); roll back to the savepoint and count again; finally roll back everything and check that nothing changed.
 
 **Answer**
 
 ```sql
 BEGIN;
 
-UPDATE run SET valid = false WHERE run_label LIKE '%\_before' RETURNING run_label, valid;
+UPDATE run SET valid = false WHERE run_label LIKE '%\_1000' AND completed = 0 RETURNING run_label, valid;
 
 SAVEPOINT s1;
-DELETE FROM run WHERE run_label = 'D_10000_before' RETURNING run_id;
+DELETE FROM run WHERE run_label = 'B_1000' RETURNING run_id;
 SELECT (SELECT count(*) FROM run) AS runs,
        (SELECT count(*) FROM erasure_timeline) AS timeline_rows,
        (SELECT count(*) FROM metric) AS metric_rows;
@@ -654,40 +657,41 @@ SELECT run_label, valid FROM run ORDER BY run_id;
 
 ```text
 BEGIN
-   run_label    | valid 
-----------------+-------
- D_1000_before  | f
- D_10000_before | f
+ run_label | valid 
+-----------+-------
+ A_1000    | f
+ B_1000    | f
 (2 rows)
 
 UPDATE 2
 SAVEPOINT
  run_id 
 --------
-      4
+      2
 (1 row)
 
 DELETE 1
  runs | timeline_rows | metric_rows 
 ------+---------------+-------------
-    3 |           600 |         328
+    4 |           650 |         402
 (1 row)
 
 ROLLBACK
  runs | timeline_rows | metric_rows 
 ------+---------------+-------------
-    4 |          1100 |         423
+    5 |           700 |         496
 (1 row)
 
 ROLLBACK
-   run_label    | valid 
-----------------+-------
- D_1000         | t
- D_10000        | t
- D_1000_before  | t
- D_10000_before | t
-(4 rows)
+ run_label | valid 
+-----------+-------
+ A_1000    | t
+ B_1000    | t
+ C_1000    | t
+ D_1000    | t
+ D_10000   | t
+(5 rows)
 ```
 
-`LIKE '%\_before'` escapes the underscore, which otherwise matches any single character. After `ROLLBACK TO SAVEPOINT` the delete is undone but the update is still pending; the final `ROLLBACK` undoes the update too.
+`LIKE '%\_1000'` escapes the underscore, which otherwise matches any single character. After `ROLLBACK TO SAVEPOINT` the delete is undone but the update is still pending; the final `ROLLBACK` undoes the update too.
 
