@@ -132,4 +132,17 @@ check "session json" "$(sed -n 3p "$W/session.out" | j '["status"]')" "OK"
 check "session usage rc" "$(grep '^@@end ' "$W/session.out" | sed -n 3p)" "@@end 2"
 has "session cleanup held" "$(cat "$W/session.out")" "CLEANUP_PENDING"
 has "session cleanup ran" "$(tail -3 "$W/session.out")" "COMPLETED"
+# --cleanup-deadline-s (ADR-30): validated; sets the deadline stored at authorization.
+G=("$BIN" --db "$W/d2/db" --keys "$W/d2/keys" --log "$W/d2/log" --clock sim)
+out="$("${G[@]}" --cleanup-deadline-s 0 clock show 2>&1)"; check "deadline zero exit" "$?" "2"; has "deadline zero message" "$out" "--cleanup-deadline-s must be"
+out="$("${G[@]}" --cleanup-deadline-s abc clock show 2>&1)"; check "deadline text exit" "$?" "2"
+out="$("${G[@]}" --cleanup-deadline-s 2>&1)"; check "deadline missing exit" "$?" "2"
+"${G[@]}" insert --ext S000009 --valid-from 2026-12-01 --retention-until 2027-01-01 --payload '{"v":1}' > /dev/null
+before=$(python3 -c 'import time; print(int(time.time()*1e6))')
+"${G[@]}" --hold-cleanup --cleanup-deadline-s 120 erase request S000009 > /dev/null
+req=$("${G[@]}" --hold-cleanup --json erase list | j '["result"]["requests"][0]["request_id"]')
+dl=$("${G[@]}" --hold-cleanup --json erase status "$req" | j '["result"]["deadline_real_us"]')
+check "deadline is authorization + 120 s" "$(python3 -c "import sys; d=($dl-$before)/1e6; print(119 <= d <= 125)")" "True"
+dl5=$( "${G[@]}" --hold-cleanup --json erase status "$req" | j '["result"]["state"]')
+check "request held at cleanup" "$dl5" "CLEANUP_PENDING"
 exit $fail

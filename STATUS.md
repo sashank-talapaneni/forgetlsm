@@ -6,6 +6,9 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
+## Prompt 20 pre-step: live-demo cleanup deadline (ADR-30, 2026-11-20)
+- User chose the optional CLI flag: `--cleanup-deadline-s N` in src/cli/main.cpp (src/engine untouched, default 5 s unchanged). The bridge runs `session` with 120 s. Tests: bridge/tests/test_demo_deadline.py (3 tests: a 6 s pause gives 12 events and matches demo.expected; the 5 s control shows DEADLINE_MISSED) and 6 new checks in cli_e2e.sh. make test 266/266, make demo PASS. docs/recording/demo.webm re-recorded (12 events). Checklist, protocol.md and decisions.md updated.
+
 ## Prompt 20 pre-check (2026-11-20): two pilot oddities measured; both by design, no engine bug
 (a) Request -> authorized median 10.6 s at 10,000 subjects vs 0.6 s at 1,000. Cause: queue wait in front of the single erasure worker (spec section 6: "One erasure worker thread then runs steps 2-5 for queued requests in request order ... the time from request to authorization therefore includes queue wait, which is why latency metrics start at t_authorized"). Evidence from the timelines: no request is authorized before the previous one is tombstoned (0 overlaps), worker service time (start -> tombstoned) median 43 ms at 10k, 50 ms at 1k; requests arrive every 19.0 ms at 10k (500 in 9.5 s) vs 85 ms at 1k, so utilisation is 2.49 vs 0.64 and the queue grows through the burst. A single-server queue replayed from the measured arrival and service times gives median waits of 10,642 ms (10k) and 609 ms (1k) against the measured 10,656 and 629 ms. Implication for E2/F-figures: report latency from t_authorized as the spec says; request -> authorized is queueing, not erasure work.
 (b) Replay ~2x with encryption on (A->B 9.3 -> 17.8 s, C->D 10.4 -> 18.4 s of summed op time over 3 threads). Two measured parts:
@@ -64,7 +67,6 @@ Standing working rules are in CLAUDE.md "Working rules".
 
 ## Next 3 steps (Prompt 19b)
 1. Prompt 20 (docs/PROMPT_PLAN.md): run_all.sh, E1-E3, three runs per cell (long; team decides when; FL_JOBS=3, nice).
-2. Decide whether the bridge's step 8/9 should run cleanup with a longer deadline for live demos (today a live demo shows DEADLINE_MISSED).
 3. Reload the catalogue with the experiment runs and rerun `python3 scripts/sql_run.py queries` / `practice` (outputs will change).
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)

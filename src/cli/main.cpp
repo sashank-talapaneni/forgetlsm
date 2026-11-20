@@ -21,7 +21,7 @@ namespace {
 const char kUsage[] =
     "usage: forgetlsm --db DIR --keys DIR --log DIR [--clock real|sim] [--encrypt on|off]\n"
     "                 [--cleanup background|prioritized] [--json] [--hold-cleanup]\n"
-    "                 [--sim-start YYYY-MM-DD] COMMAND [ARGS]\n"
+    "                 [--sim-start YYYY-MM-DD] [--cleanup-deadline-s N] COMMAND [ARGS]\n"
     "       forgetlsm --version | --help\n"
     "\n"
     "commands (dates are YYYY-MM-DD; k is microseconds or a date = its midnight UTC):\n"
@@ -47,7 +47,9 @@ const char kUsage[] =
     "                               JSON array of command words; output ends with @@end RC\n"
     "\n"
     "--hold-cleanup keeps the cleanup scheduler paused for this invocation (requests stay\n"
-    "CLEANUP_PENDING); the next invocation without it runs the cleanup job.\n";
+    "CLEANUP_PENDING); the next invocation without it runs the cleanup job.\n"
+    "--cleanup-deadline-s N sets D_cleanup (spec D13) for requests authorized by this\n"
+    "invocation: deadline = authorization (real time) + N seconds; default 5, N in 1..86400.\n";
 
 int Usage(const std::string& why) {
   std::cerr << "forgetlsm: " << why << "\n" << kUsage;
@@ -67,6 +69,7 @@ const std::map<std::string, std::string> kFlagArgs = {
 
 struct Global {
   std::string db, keys, log, clock = "real", encrypt = "on", cleanup = "prioritized", sim_start = "2027-01-01";
+  std::string cleanup_deadline_s;  // empty: StoreOptions default (5 s)
   bool json = false, hold_cleanup = false;
 };
 
@@ -252,6 +255,7 @@ int main(int argc, char** argv) {
     else if (a == "--encrypt") ok = value(&g.encrypt);
     else if (a == "--cleanup") ok = value(&g.cleanup);
     else if (a == "--sim-start") ok = value(&g.sim_start);
+    else if (a == "--cleanup-deadline-s") ok = value(&g.cleanup_deadline_s);
     else if (a == "--json") g.json = true;
     else if (a == "--hold-cleanup") g.hold_cleanup = true;
     else return Usage("unknown option " + a);
@@ -262,6 +266,13 @@ int main(int argc, char** argv) {
   if (g.clock != "real" && g.clock != "sim") return Usage("--clock must be real or sim");
   if (g.encrypt != "on" && g.encrypt != "off") return Usage("--encrypt must be on or off");
   if (g.cleanup != "background" && g.cleanup != "prioritized") return Usage("--cleanup must be background or prioritized");
+  std::int64_t deadline_s = 0;
+  if (!g.cleanup_deadline_s.empty()) {
+    const std::string& d = g.cleanup_deadline_s;
+    const bool digits = d.size() <= 5 && d.find_first_not_of("0123456789") == std::string::npos;
+    if (digits) deadline_s = std::stoll(d);
+    if (!digits || deadline_s < 1 || deadline_s > 86400) return Usage("--cleanup-deadline-s must be an integer 1..86400");
+  }
   const bool serve = words.size() == 1 && words[0] == "serve";
   const bool session = words.size() == 1 && words[0] == "session";
   std::string op;
@@ -292,6 +303,7 @@ int main(int argc, char** argv) {
   o.cleanup = g.cleanup == "background" ? CleanupMode::kBackground : CleanupMode::kPrioritized;
   o.log_dir = g.log;
   o.cleanup_start_paused = g.hold_cleanup;
+  if (deadline_s > 0) o.cleanup_deadline_us = deadline_s * 1'000'000;
   if (serve || session) {
     o.filecheck_poll_ms = 1000;                      // A, B: poll once per second
     if (!sim) o.recheck_poll_ms = 1000;             // real clock: days pass by themselves

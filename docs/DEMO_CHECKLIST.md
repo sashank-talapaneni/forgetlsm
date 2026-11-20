@@ -69,11 +69,11 @@ Each step takes well under a second. Each step's panel shows the CLI commands an
 | 7 | Every read says ERASED | `ERASED: subject S000001 is being erased …` for both reads, `SUBJECT_ERASING` for the correction, the line `-- engine stopped; engine restarted (recovery from disk) --`, then ERASED again | red |
 | 8 | The key is destroyed | `state CLEANUP_PENDING`; key directory: one key file at step 4, `(no key files)` now; read: `NOT_FOUND: unknown subject`; `token-status`: `ERASED … versions_erased 4` | key icon gone |
 | 9 | Files cleaned and checked | first `SST_HITS hits 2`, then `state COMPLETED`, `CLEANUP_COMPLETED … hits 0`; the later `WAL_HITS hits 1` line has a note explaining it (the COMPLETED record itself holds the token, spec section 7) | stepper all teal, COMPLETED with a check |
-| 10 | A tamper-evident log | `OK (12 events, chain and checkpoint match)` (13 events if a DEADLINE_MISSED was logged, see below), `flipped one byte of the ACCESS_BLOCKED event (seq 7)`, then `HASH_MISMATCH at seq 7 (event edited)` with `(exit 1)` | chain strip |
+| 10 | A tamper-evident log | `OK (12 events, chain and checkpoint match)`, `flipped one byte of the ACCESS_BLOCKED event (seq 7)`, then `HASH_MISMATCH at seq 7 (event edited)` with `(exit 1)` | chain strip |
 
 Exit codes of 1 in steps 7, 8 and 10 are expected: they are the CLI's answers ERASED, SUBJECT_ERASING, NOT_FOUND and HASH_MISMATCH.
 
-Timing note: step 8 pauses the cleanup job and step 9 runs it, and the cleanup deadline is 5 s of real time. If you talk for more than 5 s between steps 8 and 9 (normal in a live demo), the engine logs a DEADLINE_MISSED event before CLEANUP_COMPLETED. The request still reaches COMPLETED with 0 hits, and step 10 reports 13 events instead of 12; the tampered event is still seq 7. This is the spec's deadline logging working, not a failure. `make demo` runs without pauses and shows 12.
+Timing note: step 6 authorizes the erasure, step 8 pauses the cleanup job and step 9 runs it. The bridge starts the engine with a 120 s cleanup deadline (ADR-30), so normal talking pauses are fine and step 10 always reports 12 events. If more than 120 s pass between steps 6 and 9, the engine logs DEADLINE_MISSED (the request still completes) and step 10 reports 13 events; the tampered event is still seq 7.
 
 After step 10 you can also show:
 - **Audit chain:** press Verify. The chain lights up to #6 and breaks red at #7, because step 10 really edited the log. Tamper demo works on a copy and never touches the real log.
@@ -99,7 +99,7 @@ To run the demo again, press **R R** (or `curl -s -XPOST localhost:8765/api/demo
 
 ## Backup recording
 
-`docs/recording/demo.webm` (72 s, 1440x900) shows the ten presenter steps from a clean start, with a 6 s pause on each step (so step 10 shows 13 events, see the timing note). Play: `xdg-open docs/recording/demo.webm` (or drag it into Firefox/Chrome, or `ffplay docs/recording/demo.webm`). Regenerate: `ui/scripts/record.sh` (starts its own bridge on 8765 and preview on 4173, so stop yours first; about 90 s).
+`docs/recording/demo.webm` (72 s, 1440x900) shows the ten presenter steps from a clean start, with a 6 s pause on each step. Play: `xdg-open docs/recording/demo.webm` (or drag it into Firefox/Chrome, or `ffplay docs/recording/demo.webm`). Regenerate: `ui/scripts/record.sh` (starts its own bridge on 8765 and preview on 4173, so stop yours first; about 90 s).
 
 ## After the demo
 

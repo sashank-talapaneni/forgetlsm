@@ -26,6 +26,7 @@ class EngineConfig:
     encrypt: str = "on"
     cleanup: str = "prioritized"
     sim_start: str = "2027-01-01"
+    cleanup_deadline_s: int = 120     # live demo: presenter pauses must not miss D_cleanup (ADR-30)
 
     @property
     def db(self) -> str:
@@ -41,7 +42,8 @@ class EngineConfig:
 
     def argv(self) -> list[str]:
         return [self.binary, "--db", self.db, "--keys", self.keys, "--log", self.log, "--clock", self.clock,
-                "--encrypt", self.encrypt, "--cleanup", self.cleanup, "--sim-start", self.sim_start, "session"]
+                "--encrypt", self.encrypt, "--cleanup", self.cleanup, "--sim-start", self.sim_start,
+                "--cleanup-deadline-s", str(self.cleanup_deadline_s), "session"]
 
 
 @dataclass

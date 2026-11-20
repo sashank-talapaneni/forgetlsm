@@ -79,6 +79,8 @@ The erasure status object has these fields:
 
 ## CLI mapping
 
+Global option `--cleanup-deadline-s N` (1..86400, default 5): D_cleanup for requests authorized by that process (spec D13, ADR-30).
+
 | CLI | op |
 |---|---|
 | `insert --ext ID --valid-from D --retention-until D --payload TEXT [--policy-class N]` | insert_record |
@@ -101,7 +103,7 @@ With `--clock sim`, the simulated day is stored in `<log>/sim_clock`, starting a
 
 ## Bridge HTTP API (P8a, ADR-24)
 
-Start: `bridge/.venv/bin/python -m forgetlsm_bridge [--port 8765] [--workdir bridge/work] [--keep]` (from `bridge/`). It runs `forgetlsm session` (config D, simulated clock) and relays commands. Every engine reply has the form `{"command", "rc", "ok", "status", "message", "text", "result"}`, where `command` is the CLI line as typed and `text` is exactly what the CLI prints.
+Start: `bridge/.venv/bin/python -m forgetlsm_bridge [--port 8765] [--workdir bridge/work] [--keep]` (from `bridge/`). It runs `forgetlsm --cleanup-deadline-s 120 session` (config D, simulated clock; the 120 s cleanup deadline keeps a live demo's pauses from logging DEADLINE_MISSED, ADR-30) and relays commands. Every engine reply has the form `{"command", "rc", "ok", "status", "message", "text", "result"}`, where `command` is the CLI line as typed and `text` is exactly what the CLI prints.
 
 | Method and path | Body or query | Answer |
 |---|---|---|
