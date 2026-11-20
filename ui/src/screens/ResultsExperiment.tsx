@@ -43,8 +43,10 @@ function CellChart({ exp, cells, metricKey }: { exp: string; cells: Cell[]; metr
   const plotTop = M.t + (anyOver ? 22 : 0);
   let y: (v: number) => number;
   let ticks: number[];
-  if (metric.log) {
-    const hi = Math.max(...vals, anyOver && metric.unit === 'us' ? tmaxUs : 1, 1);
+  const hiAll = Math.max(...vals, anyOver && metric.unit === 'us' ? tmaxUs : 1, 1);
+  const useLog = metric.log && hiAll / Math.max(1, Math.min(...vals, hiAll)) > 20; // narrow ranges: linear from 0
+  if (useLog) {
+    const hi = hiAll;
     ticks = logTicks(Math.max(1, Math.min(...vals, hi)), hi);
     const s = scaleLog().domain([ticks[0], ticks[ticks.length - 1]]).range([H - M.b, plotTop]).clamp(true);
     y = (v) => s(Math.max(ticks[0], v));
@@ -335,7 +337,7 @@ export function ExperimentView({ exp, reload }: { exp: string; reload: number })
         title={metricOf(metric).label}
         caption={caption}
         chip={CHIP}
-        note="Bar: median of the cell's runs; whisker: min–max. Latency scales are logarithmic. Censored cells (fewer than half of the erasures completed by T_max) are hatched and have no number."
+        note="Bar: median of the cell's runs; whisker: min–max. Latency scales are logarithmic when the values span more than 20×, otherwise linear from zero. Censored cells (fewer than half of the erasures completed by T_max) are hatched and have no number."
       >
         <label className="metric-pick">
           Metric{' '}
