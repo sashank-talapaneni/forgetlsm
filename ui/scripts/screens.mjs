@@ -195,7 +195,8 @@ await shot('1440-demo-presenter');
 await page.keyboard.press('Escape');
 
 await go('results');
-await shot('1440-placeholder-results');
+await page.locator('figure').first().waitFor({ timeout: 30000 }).catch(() => page.getByText('No measured runs yet').waitFor());
+await shot('1440-results');
 
 // ---- small window 1280x720
 await page.setViewportSize({ width: 1280, height: 720 });

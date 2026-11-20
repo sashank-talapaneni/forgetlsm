@@ -1,10 +1,18 @@
 # STATUS
-Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge), P8b (Prompt 17, 17b) and P8c (Prompt 18: Records, Erasure, Audit chain, Demo screens) done. Next: Prompt 19.
+Phase: CORE FROZEN at 9197817 (2026-11-20). P8a (bridge), P8b (Prompt 17, 17b) and P8c (Prompt 18) and P8d (Prompt 19: Results screen, polish, ADR-28) done. Next: Prompt 19b (README, SQL/NoSQL material).
 Standing working rules are in CLAUDE.md "Working rules".
 
 ## CORE FREEZE (2026-11-20, commit 9197817)
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
+
+## Prompt 19 (P8d, 2026-11-20): Results screen, polish, demo reliability (ADR-28)
+- Results screen (ui/src/screens/Results.tsx, lib/results.ts): runs table, run label on every figure, erasure timeline, step durations, latency percentiles, write amplification, LSM shape; empty state; tooltips; keyboard (focus audit 37 stops, 0 without a ring).
+- Bridge: GET /api/results/{exp}/{run} (bridge/forgetlsm_bridge/results.py, bridge/tests/test_results_p19.py, docs/protocol.md); list adds label + written_at.
+- Polish: Overview subjects row removed; Records preview labels larger; toasts bottom right above the terminal; chain strip opens at the newest event with an "older events" cue; wide tables scroll inside cards at 1280.
+- Demo twice through the UI (ui/scripts/review.sh 1): 10/10 outputs identical; screenshots docs/screens/p19/.
+- Tests: Vitest 100 (22 new), bridge pytest 48 (8 new), make test green.
+- Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/results
 
 ## Prompt 18 (P8c, 2026-11-20): Records, Erasure, Audit chain, Demo presenter (ADR-27)
 - Screens: ui/src/screens/Records.tsx, Erasure.tsx, Audit.tsx, Demo.tsx; components Form, Stepper, ChainStrip; lib/validation.ts, lib/erasure.ts, lib/useSubject.ts.
@@ -14,10 +22,10 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Tests: Vitest 78, bridge pytest 40. Screenshots: docs/screens/ (42 PNGs), focus audit 0 without a ring.
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/demo and press → ten times; then #/erasure and #/audit (Verify, Tamper demo).
 
-## Next 3 steps (Prompt 19)
-1. Prompt 19 (docs/PROMPT_PLAN.md): Results screen, polish, projector size, reduced motion
-2. Optional: a Playwright end-to-end test of the ten demo steps in CI (the screenshot script already drives them).
-3. Look again at the weak points listed in the Prompt 18 report (Records preview grid labels are small; toasts can cover the top-right buttons).
+## Next 3 steps (Prompt 19b)
+1. README.md, clean-checkout check, docs/DEMO_CHECKLIST.md.
+2. PostgreSQL constraints, docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md.
+3. docs/sql/practice.md (20 verified exercises).
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
 - Design system ui/src/design/ (tokens, base components, theme); dark strata default, light toggle; lucide-react icons; fonts bundled (no external URLs in ui/dist).

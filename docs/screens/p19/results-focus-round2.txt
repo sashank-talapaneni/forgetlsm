@@ -1,0 +1,39 @@
+Results keyboard focus (Tab order, 1440x900): 37 stops, 0 without a visible ring
+
+ok   a Overview
+ok   a Timeline
+ok   a Records
+ok   a Erasure
+ok   a Audit chain
+ok   a Results
+ok   a Demo
+ok   button Switch to the light theme
+ok   button Reload the list of measured runs
+ok   button D_1000
+ok   button D_10000
+ok   button D_10000_before
+ok   button D_1000_before
+ok   svg Erasure timeline, 500 requests. Use the up and down arrow keys to read
+ok   g Request → authorized: median 6.96 s, p95 10.5 s, max 11.0 s   [tooltip: Request → authorized500 requests finished this stepmedian 6.]
+ok   g Authorized → access blocked: median 5.53 ms, p95 16.7 ms, max 32.4 ms   [tooltip: Authorized → access blocked500 requests finished this stepme]
+ok   g Blocked → key removed: median 8.07 ms, p95 19.7 ms, max 37.1 ms   [tooltip: Blocked → key removed500 requests finished this stepmedian 8]
+ok   g Key removed → tombstoned: median 5.43 ms, p95 16.2 ms, max 26.0 ms   [tooltip: Key removed → tombstoned500 requests finished this stepmedia]
+ok   g Tombstoned → files clean: median 13.2 s, p95 16.1 s, max 17.0 s   [tooltip: Tombstoned → files clean500 requests finished this stepmedia]
+ok   g correct: median 116 µs, p95 964 µs, p99 2164 µs   [tooltip: correct correct20,220 operations in the measured phasemedian]
+ok   g read current: median 64 µs, p95 98 µs, p99 175 µs   [tooltip: read current read_current89,949 operations in the measured p]
+ok   g read valid-at: median 64 µs, p95 98 µs, p99 171 µs   [tooltip: read valid-at read_valid_at35,940 operations in the measured]
+ok   g read known-at: median 67 µs, p95 102 µs, p99 182 µs   [tooltip: read known-at read_known_at17,980 operations in the measured]
+ok   g read bitemporal: median 65 µs, p95 99 µs, p99 173 µs   [tooltip: read bitemporal read_bitemporal35,911 operations in the meas]
+ok   g erase request: median 16774 µs, p95 31011 µs, p99 37260 µs   [tooltip: erase request request_erasure500 operations in the measured ]
+ok   g clock advance: median 3 µs, p95 4 µs, p99 4 µs   [tooltip: clock advance advance_clock19 operations in the measured pha]
+ok   g WAL: 151.8 MiB, 3.89 times logical bytes   [tooltip: WAL bytes written159,190,320 B (151.8 MiB)3.89× logical byte]
+ok   g Flush: 140.4 MiB, 3.60 times logical bytes   [tooltip: Flush bytes written147,215,147 B (140.4 MiB)3.60× logical by]
+ok   g Compaction: 3.05 GiB, 80.11 times logical bytes   [tooltip: Compaction bytes written3,280,248,423 B (3.05 GiB)80.11× log]
+ok   span versions level 2: 21 files
+ok   span subject_index level 1: 2 files
+ok   span policy_state level 0: 2 files
+ok   span policy_state level 1: 1 files
+ok   span audit_meta level 1: 1 files
+ok   button Engine terminal0
+ok   button Last command; expand the terminal
+ok   a Skip to content

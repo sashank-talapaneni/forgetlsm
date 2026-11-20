@@ -140,6 +140,13 @@ export function fmtUs(us: number): string {
   return `${(us / 1e6).toFixed(us < 1e7 ? 2 : 1)} s`;
 }
 
+/** A power-of-ten tick in microseconds: 1 µs, 10 µs, 100 µs, 1 ms, ... 100 s. */
+export function fmtPow10Us(us: number): string {
+  if (us < 1000) return `${us} µs`;
+  if (us < 1e6) return `${us / 1000} ms`;
+  return `${us / 1e6} s`;
+}
+
 export function fmtBytes(b: number): string {
   const u = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let i = 0;

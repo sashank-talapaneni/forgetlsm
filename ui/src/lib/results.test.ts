@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   defaultRun,
   fmtBytes,
+  fmtPow10Us,
   fmtUs,
   ganttRows,
   latencyRows,
@@ -142,6 +143,9 @@ describe('latency, write amplification and LSM shape', () => {
   });
   it('a level 4 file widens the shape to L0-L4', () => {
     expect(lsmShape({ v: { files_per_level: [0, 0, 0, 0, 1], live_sst_bytes: 1, estimate_num_keys: 1 } }).levels).toBe(5);
+  });
+  it('labels power-of-ten ticks without decimals', () => {
+    expect([1, 100, 1000, 1e5, 1e6, 1e8].map(fmtPow10Us)).toEqual(['1 µs', '100 µs', '1 ms', '100 ms', '1 s', '100 s']);
   });
   it('formats microseconds and bytes', () => {
     expect([fmtUs(116), fmtUs(2164), fmtUs(26691), fmtUs(1832251), fmtUs(16997757)]).toEqual(['116 µs', '2.16 ms', '26.7 ms', '1.83 s', '17.0 s']);

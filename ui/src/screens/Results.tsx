@@ -7,6 +7,7 @@ import {
   defaultRun,
   fmtBytes,
   fmtInt,
+  fmtPow10Us,
   fmtUs,
   ganttRows,
   latencyRows,
@@ -135,7 +136,7 @@ function ErasureTimeline({ d }: { d: RunDetail }) {
   const [active, setActive] = useState<number | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
   const n = g.rows.length;
-  const rowH = n ? Math.max(1, Math.min(14, 280 / n)) : 0;
+  const rowH = n ? Math.min(14, 300 / n) : 0;
   const M = { l: 56, r: 16, t: 8, b: 34 };
   const H = M.t + n * rowH + M.b;
   const x = scaleLinear().domain([0, Math.max(1, g.end)]).range([M.l, Math.max(M.l + 10, width - M.r)]).nice();
@@ -168,7 +169,7 @@ function ErasureTimeline({ d }: { d: RunDetail }) {
     } else return;
     e.preventDefault();
   };
-  const minW = 2;
+  const minW = 3;
   return (
     <div className="chart" ref={ref}>
       {width > 0 && (
@@ -203,9 +204,13 @@ function ErasureTimeline({ d }: { d: RunDetail }) {
           </text>
           {g.rows.map((r, i) => (
             <g key={r.seq} className={'gantt-row' + (active === i ? ' active' : '')} style={{ ['--i' as string]: Math.min(i, 60) }}>
-              {r.segments.map((s) => {
-                const x0 = x(s.start);
+              {(() => {
+                let drawnEnd = -Infinity;
+                return r.segments.map((s) => {
+                // short steps are drawn minW wide and pushed right of the previous one, so all five stay visible
+                const x0 = Math.max(x(s.start), drawnEnd);
                 const w = Math.max(minW, x(s.end) - x0);
+                drawnEnd = x0 + w;
                 return (
                   <rect
                     key={s.step}
@@ -217,7 +222,8 @@ function ErasureTimeline({ d }: { d: RunDetail }) {
                     className={s.open ? 'open' : undefined}
                   />
                 );
-              })}
+                });
+              })()}
             </g>
           ))}
           {active !== null && (
@@ -253,7 +259,7 @@ function StepDurations({ d }: { d: RunDetail }) {
             <g key={t} className="tick" transform={`translate(${x(t)},0)`}>
               <line y1={M.t} y2={H - M.b} />
               <text y={H - M.b + 18} textAnchor="middle">
-                {fmtUs(t)}
+                {fmtPow10Us(t)}
               </text>
             </g>
           ))}
@@ -342,7 +348,7 @@ function LatencyChart({ d }: { d: RunDetail }) {
             <g key={t} className="tick" transform={`translate(${x(t)},0)`}>
               <line y1={M.t} y2={H - M.b} />
               <text y={H - M.b + 18} textAnchor="middle">
-                {fmtUs(t)}
+                {fmtPow10Us(t)}
               </text>
             </g>
           ))}
@@ -596,7 +602,7 @@ export function Results() {
 
   return (
     <>
-      <header className="screen-head">
+      <header className="screen-head results-head">
         <div>
           <h1>Results</h1>
           <p className="muted">
@@ -735,7 +741,7 @@ export function Results() {
                 caption={caption}
                 note={
                   <>
-                    One row per erasure request, ordered by request time. Steps shorter than 2 px are drawn 2 px wide so they stay visible; the
+                    One row per erasure request, ordered by request time. Steps shorter than 3 px are drawn 3 px wide, each after the one before, so all five stay visible; the
                     tooltip has the exact durations (hover, or focus the chart and use ↑ ↓).
                   </>
                 }

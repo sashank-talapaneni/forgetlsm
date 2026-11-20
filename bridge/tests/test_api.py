@@ -164,6 +164,8 @@ def test_results_lists_measured_runs_and_says_when_there_are_none(client):
     (run / "summary.json").write_text(json.dumps({"requests": 3, "completed": 3}))
     (run / "latency.csv").write_text("op,latency_us\n")
     r = client.get("/api/results/e1").json()
+    # Prompt 19 (ADR-28) added written_at to each run (and label when a manifest exists)
+    assert r["runs"][0].pop("written_at").endswith("Z")
     assert r["runs"] == [{"run": "D_small", "summary": {"requests": 3, "completed": 3},
                           "files": ["latency.csv", "summary.json"]}]
 

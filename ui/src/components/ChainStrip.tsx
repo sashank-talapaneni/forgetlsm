@@ -82,12 +82,13 @@ export function ChainStrip({ events, verdict, sweep = 0, selected, onSelect, lab
     <div className="chain-wrap">
       {older > 0 && (
         <button
-          className="chain-older"
+          className={'chain-older' + (compact ? ' compact' : '')}
           onClick={() => strip.current?.scrollTo({ left: 0, behavior: 'smooth' })}
           aria-label={`Scroll to the ${older} older ${older === 1 ? 'event' : 'events'}`}
+          title={`${older} older ${older === 1 ? 'event' : 'events'}`}
         >
           <ChevronLeft aria-hidden="true" />
-          {older} older {older === 1 ? 'event' : 'events'}
+          {compact ? `+${older}` : `${older} older ${older === 1 ? 'event' : 'events'}`}
         </button>
       )}
     <ol className={'chain' + (compact ? ' compact' : '')} ref={strip} aria-label={label} key={sweep} onScroll={measure}>
