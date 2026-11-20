@@ -6,15 +6,95 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
-## Prompts 20-21: experiments E1-E6 running (started 2026-11-20 22:28; schedule from 23:15)
-- Runner: `scripts/run_all.sh` (ADR-31), detached (setsid nohup), frozen fl_bench from the worktree /home/sashank/forgetlsm-exp at commit **08b406a** (every run records 08b406a, clean). Log: results/run_all/run_all.log; finished runs: results/run_all/manifest.jsonl; catalogue schema `experiments`.
-- Resume after any interruption: `FL_JOBS=3 FL_BENCH=/home/sashank/forgetlsm-exp/build/src/bench/fl_bench setsid nohup python3 scripts/run_all.py --overlap off > results/run_all/console_main.out 2>&1 < /dev/null &` (finished runs are skipped, an interrupted run is redone).
-- Order: all CPU-active cells first (E2 C/D at 0.1/1/5/10%, E3 C/D, E4 C/D at 1,000 subjects and 1/16 versions, then E4 C/D at 100,000), then the A/B cells with an erasure burst (each waits the full T_max = 600 s): E2 A/B, E4 A/B 1,000 subjects, 1/16 versions, 100,000. E1 (12 runs) was done first; E5 and E6 reuse runs.
-- Estimate (2026-11-20 23:15): active part about 3.7 h, A/B part about 10 h, finishing around 13:00-14:00 on 2026-11-21. The 100,000-subject cells have never been run, so this is the most uncertain part (+-2 h).
-- Overlap test (ADR-31 item 10), 22:43-23:15, results/overlap_test/result.json: A, 1,000 subjects, run alone twice and once while an A run at 10,000 subjects / 10% erasure sat in its idle wait (the partner used at most 0.16 core then). Pooled measured-phase latency (µs) alone_1 / alone_2 / overlapped: p50 29 / 32 / 27, p95 61 / 66 / 57, p99 126 / 111 / 91. The overlapped run was 10-23% faster, outside both 3% and the spread of the alone runs, so **overlap is rejected and not used**; every run is alone. Likely cause, not verified: a busy partner keeps the cores out of deep idle states, so the overlapped run sees fewer wake-up delays. This also says absolute latencies on this laptop depend on CPU power state, a limit for the report.
-- Heat guard events so far: spikes to about 96 C for under 5 s on turbo bursts (logged, not acted on); two aborts under the first, single-sample rule, before it was changed (ADR-31 item 4).
-- Runs finished: 38 of 138 at 23:46 (E1 complete; E2 C/D complete; E3 C default, D default, C deadline 1 s r1-r2).
-- **STOPPED 2026-11-20 23:46 by the heat rule (user stop condition)**: C_s10000_v4_f5_dl1_b1_c0 r3 was stopped three times for sustained heat, still hot after two cool-downs. Nothing was recorded for it, and r1 and r2 of that cell each needed two heat redos. Pattern in run_all.log: from about 23:40, after 25 minutes of back-to-back runs, the package jumps to 98-103 C within 1-2 s of every run start and stays above 85 C. The cool-down to 70 C takes only 10-80 s, so the next attempt starts on a heat-soaked laptop. With nothing running, 89 -> 70 C within 30 s. AC power on; platform profile "balanced" (evaluation.md section 4 asks for performance mode). Found at the same time: the during-run check takes its 3 samples 5 s apart, so it aborts after about 10 s above 85 C, not 15 s; to be fixed before resuming. Waiting for the user's decision.
+## Prompts 20-21: experiments, plan of 2026-11-21 (user decision; ADR-32)
+**Now:** tier 1 running (started 2026-11-21 about 00:20), detached; it stops by itself at the end of tier 1 and waits for the user. Estimated finish 04:30-06:00 (rest of E3 and E4 small about 2.8 h, then the redo about 1.8 h; a disturbed run adds about 4 min).
+- Command, the same for resuming (finished clean runs are skipped; an interrupted run is redone): `FL_JOBS=3 FL_BENCH=/home/sashank/forgetlsm-exp/build/src/bench/fl_bench setsid nohup python3 scripts/run_all.py --overlap off > results/run_all/console_main.out 2>&1 < /dev/null &`. Later tiers add `--tier 2c` or `--tier 3` (tier 3's hard stop is 2026-11-21 22:00 by default). Status table: `python3 scripts/exp_status.py`.
+- Measured binary: frozen worktree /home/sashank/forgetlsm-exp at commit 08b406a. Log results/run_all/run_all.log; manifest results/run_all/manifest.jsonl; per-second CPU samples results/run_all/cpu/; catalogue schema `experiments` (clean runs only).
+- **Conditions from 2026-11-21:** turbo off (no_turbo 1), physical cooling, platform profile "balanced". Before each run, the package must be below 60 C and the machine idle for 90 s: other programs under 0.05 core on average, counted as below. Heat abort after 15 continuous seconds above 85 C (the fixed check samples every second). Three heat stops of one run stop the schedule. Each manifest record now holds no_turbo, platform_profile, temp_start_c, temp_end_c, other_cpu_cores_active, active_phase_s and headline metrics. **Runs before 2026-11-21 did not record no_turbo, the profile, the temperatures or other-program CPU.**
+- **Disturbance check:** each second, other programs = machine user+nice+system time minus fl_bench, minus kernel threads (they do fl_bench's I/O) and minus the runner itself (recorded separately). Averaged over the active phase: the whole run, or for A/B erasure cells only up to the end of the replay. Above 0.05 core, the run is disturbed: kept in the manifest as superseded, its files moved to results/superseded/, not loaded, and redone at the end of its tier (at most three tries, then left missing). Measured idle baseline at 00:15: 0.10 core, of which 0.044 was Claude Code while it ran a command, plus WhatsApp, Brave and the terminal. While a run is active, Claude Code stays silent (10-minute checks only), and the 90 s idle wait holds a run until the machine is quiet.
+- **Superseded (none deleted; results/superseded/, manifest flags, removed from results/E*/ and the catalogue):** all 38 earlier runs. 35 started at or after 22:30 on 2026-11-20 (movie). The 3 A E1 runs, started 22:28-22:29, were also superseded so that every run shares turbo off and recorded conditions; otherwise the E1 overhead ratios would divide turbo-off B/C/D by a turbo-on A. The overlap test (22:43-23:15) also fell in the movie period; its decision (no overlap) stands and nothing depends on it.
+- **Order.** Tier 1 (84 runs): the rest of E3 C/D (46 runs, including E4 C/D at 1,000 subjects and at 1 and 16 versions), then the redo of the 38 superseded runs (E1 A-D, E2 C/D, E3 C deadline 1 s r1-r2), then any run flagged disturbed. Tier 2, each on the user's "go": (a) figures, SQL tables and the Results screen with real data, including the missing-cell labels in the figures, Results screen, SQL views and E5/E6, written and tested then (no tests while runs are active); (b) final checks (Step B); (c) E4 C/D at 100,000 subjects (6 runs, `--tier 2c`). Tier 3 on "start the tail" (48 runs, `--tier 3`): the A/B erasure cells of E2 and E4, cheapest first; no run starts that cannot finish by 22:00 on 2026-11-21.
+- **Which of E5 and E6 depend on A or B:** E5 compares E1 (no burst) with E2 at 5%, for each configuration. The A/B no-burst halves are in tier 1, but the A/B burst halves (E2 A/B 5%) are in tier 3. E6 (versions 1, 4, 16 at a 5% burst): all of its A/B cells are erasure cells, so tier 3. Without the tail, E5 and E6 have C and D only, and A/B shows "not run".
+- Decision taken without asking (CLAUDE.md working rule 1): the user's tier 1 names "E4 at 1,000 subjects for C and D". E4's C/D cells at 1 and 16 versions per record (10,000 subjects) are also put in tier 1, because nothing is dropped and they are neither A/B nor 100,000-subject cells.
+- Earlier history: the overlap test (rejected), the first schedule and the heat stop at 23:46 are in ADR-31 items 10-12 and run_all.log.
+
+### Experiment status
+Experiment status (2026-11-21 00:18): 0 of 138 distinct runs clean; per-experiment rows count shared cells under each experiment that uses them. Medians over the clean runs.
+
+| Experiment | Cell | Clean runs | read_current p95 | correct p95 | Managed-file latency | WA | Superseded |
+|---|---|---|---|---|---|---|---|
+| E1 | A_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E1 | B_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E1 | C_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E1 | D_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | A_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | C_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | D_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | A_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | C_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | D_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | A_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | C_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E2 | D_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E3 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E3 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E3 | C_s10000_v4_f5_dl1_b1_c0 | not run | — | — | — | — | 2 |
+| E3 | C_s10000_v4_f5_dl30_b1_c0 | not run | — | — | — | — | 0 |
+| E3 | C_s10000_v4_f5_dl5_b2_c0 | not run | — | — | — | — | 0 |
+| E3 | C_s10000_v4_f5_dl5_b4_c0 | not run | — | — | — | — | 0 |
+| E3 | C_s10000_v4_f5_dl5_b1_c1 | not run | — | — | — | — | 0 |
+| E3 | D_s10000_v4_f5_dl1_b1_c0 | not run | — | — | — | — | 0 |
+| E3 | D_s10000_v4_f5_dl30_b1_c0 | not run | — | — | — | — | 0 |
+| E3 | D_s10000_v4_f5_dl5_b2_c0 | not run | — | — | — | — | 0 |
+| E3 | D_s10000_v4_f5_dl5_b4_c0 | not run | — | — | — | — | 0 |
+| E3 | D_s10000_v4_f5_dl5_b1_c1 | not run | — | — | — | — | 0 |
+| E4 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E4 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E4 | A_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | A_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | A_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | B_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | B_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | B_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | C_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | C_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | C_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | D_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | D_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | D_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | A_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | B_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | C_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | D_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E5 | A_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E5 | B_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E5 | C_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E5 | D_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E5 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E5 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E5 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E5 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E6 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E6 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E6 | A_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | A_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | B_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | B_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | C_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | C_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | D_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | D_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 
 ## Prompt 20 pre-step: live-demo cleanup deadline (ADR-30, 2026-11-20)
 - User chose the optional CLI flag: `--cleanup-deadline-s N` in src/cli/main.cpp (src/engine untouched, default 5 s unchanged). The bridge runs `session` with 120 s. Tests: bridge/tests/test_demo_deadline.py (3 tests: a 6 s pause gives 12 events and matches demo.expected; the 5 s control shows DEADLINE_MISSED) and 6 new checks in cli_e2e.sh. make test 266/266, make demo PASS. docs/recording/demo.webm re-recorded (12 events). Checklist, protocol.md and decisions.md updated.

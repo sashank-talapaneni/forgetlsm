@@ -52,6 +52,12 @@ LOG = os.path.join(STATE, "run_all.log")
 SEED = 42
 SCHEMA = "experiments"
 HOT, COOL, ABORT = 80.0, 70.0, 85.0
+# Conditions from 2026-11-21 (user decision, ADR-32): before each run the package must be below
+# READY_C and the machine idle for READY_IDLE_S (other programs under DISTURB cores on average);
+# a run is aborted for heat after ABORT_S continuous seconds above ABORT; a run is disturbed when
+# programs other than the benchmark used more than DISTURB of one core on average in its active phase.
+READY_C, READY_IDLE_S, ABORT_S, DISTURB = 60.0, 90, 15, 0.05
+HARD_STOP_TAIL = "2026-11-21 22:00"
 
 BASE = dict(subjects=10000, versions=4, frac=5, deadline=5, budget=1, coalesce=0)
 
@@ -163,8 +169,15 @@ def finished():
         for line in open(MANIFEST):
             if line.strip():
                 r = json.loads(line)
-                done[(r["cell"], r["run"])] = r
+                if not r.get("superseded"):
+                    done[(r["cell"], r["run"])] = r
     return done
+
+
+def records():
+    if not os.path.exists(MANIFEST):
+        return []
+    return [json.loads(l) for l in open(MANIFEST) if l.strip()]
 
 
 def ensure_trace(p, dry):
@@ -203,36 +216,150 @@ def is_idle_cell(c):
     return c["config"] in "AB" and c["params"]["frac"] > 0
 
 
-def cpu_ticks(pid):
-    try:
-        f = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()
-        return int(f[11]) + int(f[12])          # utime + stime
-    except (OSError, IndexError, ValueError):
-        return None
+def tier_of(c):
+    """User plan of 2026-11-21: tier 1 = every C/D cell below 100,000 subjects and E1 (all configs);
+    tier 2c = C/D at 100,000 subjects; tier 3 = the A/B cells with an erasure burst (the tail)."""
+    if is_idle_cell(c):
+        return "3"
+    if c["params"]["subjects"] == 100000:
+        return "2c"
+    return "1"
 
 
 TICK = os.sysconf("SC_CLK_TCK")
 
 
+def _stat(pid):
+    try:
+        f = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()
+        return int(f[1]), int(f[11]) + int(f[12])          # ppid, utime + stime
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def cpu_ticks(pid):
+    s = _stat(pid)
+    return s[1] if s else None
+
+
+def machine_task_ticks():
+    """user + nice + system over all CPUs (irq, softirq, steal and idle excluded)."""
+    f = open("/proc/stat").readline().split()
+    return int(f[1]) + int(f[2]) + int(f[3])
+
+
+class CpuMeter:
+    """Per-second CPU accounting: other = machine task time - benchmark - kernel threads - this runner.
+    Kernel threads (ppid 2) do the benchmark's I/O (writeback, journal) and are not 'other programs'."""
+
+    def __init__(self, bench_pid=None):
+        self.bench = bench_pid
+        self.kth = {}
+        self._scan()
+        self.t = time.time()
+        self.m = machine_task_ticks()
+        self.b = cpu_ticks(bench_pid) if bench_pid else 0
+        self.k = self._kticks()
+        tm = os.times()
+        self.s = tm.user + tm.system
+        self.n = 0
+
+    def _scan(self):
+        for d in os.listdir("/proc"):
+            if d.isdigit() and int(d) not in self.kth:
+                st = _stat(int(d))
+                if st and (st[0] == 2 or int(d) == 2):
+                    self.kth[int(d)] = st[1]
+
+    def _kticks(self):
+        delta = 0
+        for pid in list(self.kth):
+            st = _stat(pid)
+            if st is None:
+                del self.kth[pid]
+                continue
+            delta += st[1] - self.kth[pid]
+            self.kth[pid] = st[1]
+        return delta
+
+    def sample(self):
+        """Returns (seconds, other_cores, bench_cores, kthread_cores, runner_cores) since the last sample."""
+        self.n += 1
+        if self.n % 10 == 0:
+            self._scan()                          # a new kernel thread is counted from its first sample on
+        now, m = time.time(), machine_task_ticks()
+        b = (cpu_ticks(self.bench) if self.bench else 0)
+        if b is None:
+            b = self.b
+        k = self._kticks()
+        tm = os.times()
+        s = tm.user + tm.system
+        dt = max(1e-6, now - self.t)
+        bench = (b - self.b) / TICK / dt
+        kth = k / TICK / dt
+        run = (s - self.s) / dt
+        other = (m - self.m) / TICK / dt - bench - kth - run
+        self.t, self.m, self.b, self.s = now, m, b, s
+        return dt, other, bench, kth, run
+
+
+def conditions():
+    def rd(p):
+        try:
+            return open(p).read().strip()
+        except OSError:
+            return None
+    nt = rd("/sys/devices/system/cpu/intel_pstate/no_turbo")
+    return {"no_turbo": int(nt) if nt is not None and nt.isdigit() else nt,
+            "platform_profile": rd("/sys/firmware/acpi/platform_profile")}
+
+
+def wait_ready(label):
+    """Package below READY_C and the machine idle (other programs under DISTURB cores on average)
+    for READY_IDLE_S consecutive seconds."""
+    t0 = time.time()
+    meter = CpuMeter()
+    win = []
+    last_note = t0
+    log("READY wait (%s): need package < %.0f C and %d s idle" % (label, READY_C, READY_IDLE_S))
+    while True:
+        time.sleep(1)
+        dt, other = meter.sample()[:2]
+        win.append((dt, other))
+        while sum(d for d, _ in win) > READY_IDLE_S + 0.5:
+            win.pop(0)
+        temp = package_temp()
+        span = sum(d for d, _ in win)
+        avg = sum(d * o for d, o in win) / span if span else 1
+        if span >= READY_IDLE_S and avg < DISTURB and (temp is None or temp < READY_C):
+            log("READY after %d s: package %.0f C, other programs %.3f cores over the last %d s"
+                % (time.time() - t0, temp or -1, avg, READY_IDLE_S))
+            return
+        if span >= READY_IDLE_S and avg >= DISTURB:
+            win = []                               # not idle: restart the 90 s window
+        if time.time() - last_note >= 300:
+            last_note = time.time()
+            log("READY still waiting (%s) after %d s: package %.0f C, other programs %.3f cores"
+                % (label, time.time() - t0, temp or -1, avg))
+
+
 class Run:
-    """One fl_bench process: heat guard, idle detection, outcome."""
+    """One fl_bench process: heat guard (ABORT_S continuous seconds above ABORT), CPU accounting."""
 
     def __init__(self, bin_, c, trace, n, threads, out=None):
         self.c, self.n, self.trace, self.bin, self.threads = c, n, trace, bin_, threads
         self.out = out or os.path.join(RES, "runs", "%s_r%d" % (c["cell"], n))
         self.heat = 0
         self.attempts = 0
-        self.proc = None
+        self.disturbed_tries = 0
 
     def name(self):
         return "%s r%d" % (self.c["cell"], self.n)
 
-    def start(self):
+    def run(self):
+        """Runs to the end. Returns 'exited' or 'hot'."""
         if os.path.exists(self.out):
-            shutil.rmtree(self.out)
-        t = package_temp()
-        if t is not None and t > HOT:
-            cool_down("before %s" % self.name())
+            shutil.rmtree(self.out)        # leftover of an interrupted attempt (recorded runs were moved away)
         dropped = drop_caches()
         p = self.c["params"]
         cmd = ["nice", "-n", "10", self.bin, "--trace", self.trace, "--config", self.c["config"], "--out", self.out,
@@ -240,297 +367,319 @@ class Run:
                "--coalesce", "on" if p["coalesce"] else "off"]
         if dropped:
             cmd.append("--caches-dropped")
-        log("start %s (attempt %d, page cache %s)" % (self.name(), self.attempts + self.heat + 1,
-                                                       "dropped" if dropped else "not dropped: no permission"))
-        self.fo = open(os.path.join(STATE, "fl_bench.out"), "a")
-        self.fo.write("== %s\n" % self.name())
-        self.fo.flush()
+        self.cond = conditions()
+        self.temp_start = package_temp()
+        log("start %s (attempt %d, page cache %s, no_turbo %s, profile %s, %.0f C)" % (
+            self.name(), self.attempts + self.heat + 1, "dropped" if dropped else "not dropped: no permission",
+            self.cond["no_turbo"], self.cond["platform_profile"], self.temp_start or -1))
+        fo = open(os.path.join(STATE, "fl_bench.out"), "a")
+        fo.write("== %s\n" % self.name())
+        fo.flush()
         self.t0 = time.time()
-        self.proc = subprocess.Popen(cmd, stdout=self.fo, stderr=subprocess.STDOUT)
-        self.idle = False
-        self.idle_streak = 0
-        self.hot_streak = 0
-        self.last = (time.time(), cpu_ticks(self.proc.pid) or 0)
-
-    def poll(self, active):
-        """Called about once per second. Returns None while running, else 'exited' or 'hot'."""
-        if self.proc.poll() is not None:
-            self.fo.close()
-            return "exited"
-        now, ticks = time.time(), cpu_ticks(self.proc.pid)
-        if ticks is not None:
-            dt = now - self.last[0]
-            cpu = (ticks - self.last[1]) / TICK / dt if dt > 0 else 0
-            self.last = (now, ticks)
-            self.idle_streak = self.idle_streak + 1 if cpu < 0.30 else 0
-            if not self.idle and now - self.t0 >= 10 and self.idle_streak >= 10:
-                self.idle = True
-                log("idle %s after %d s (in its observation wait)" % (self.name(), now - self.t0))
-        return None
-
-    def stop(self):
-        self.proc.terminate()
-        try:
-            self.proc.wait(30)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-        self.fo.close()
+        proc = subprocess.Popen(cmd, stdout=fo, stderr=subprocess.STDOUT)
+        meter = CpuMeter(proc.pid)
+        os.makedirs(os.path.join(STATE, "cpu"), exist_ok=True)
+        self.cpu_file = os.path.join(STATE, "cpu", "%s_r%d_%s.csv" % (self.c["cell"], self.n,
+                                                                     time.strftime("%Y%m%dT%H%M%S")))
+        cf = open(self.cpu_file, "w")
+        cf.write("t_s,dt_s,other_cores,bench_cores,kthread_cores,runner_cores,package_c\n")
+        self.samples = []
+        hot_since = None
+        result = "exited"
+        while proc.poll() is None:
+            time.sleep(1)
+            dt, other, bench, kth, run = meter.sample()
+            temp = package_temp()
+            t = time.time() - self.t0
+            self.samples.append((t, dt, other))
+            cf.write("%.1f,%.3f,%.4f,%.4f,%.4f,%.4f,%s\n" % (t, dt, other, bench, kth, run, temp))
+            if temp is not None and temp > ABORT:
+                if hot_since is None:
+                    hot_since = time.time()
+                    log("HEAT above %.0f C (%.0f C) during %s; abort if it stays there %d s" % (ABORT, temp, self.name(), ABORT_S))
+                elif time.time() - hot_since >= ABORT_S:
+                    log("HEAT abort %s: above %.0f C for %d s (%.0f C)" % (self.name(), ABORT, time.time() - hot_since, temp))
+                    proc.terminate()
+                    try:
+                        proc.wait(30)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                    result = "hot"
+                    break
+            else:
+                hot_since = None
+        cf.close()
+        fo.close()
+        self.returncode = proc.returncode
+        self.wall = time.time() - self.t0
+        self.temp_end = package_temp()
+        return result
 
     def outcome(self):
         """After exit: 'ok', or 'retry' / 'invalid' / 'failed'."""
-        wall = time.time() - self.t0
         summ = os.path.join(self.out, "summary.json")
         valid = os.path.exists(summ) and json.load(open(summ)).get("valid") is True
-        self.wall = wall
-        if self.proc.returncode == 0 and valid:
+        if self.returncode == 0 and valid:
             return "ok"
         self.attempts += 1
         kind = "invalid" if os.path.exists(summ) else "failed"
-        log("%s %s: exit %s after %d s (try %d of 3)" % (kind.upper(), self.name(), self.proc.returncode, wall, self.attempts))
+        log("%s %s: exit %s after %d s (try %d of 3)" % (kind.upper(), self.name(), self.returncode, self.wall, self.attempts))
         return kind if self.attempts >= 3 else "retry"
 
-
-class Heat:
-    """Sustained-heat detector: 15 s above ABORT, sampled every 5 s."""
-
-    def __init__(self):
-        self.streak, self.last = 0, 0.0
-
-    def check(self, label):
-        if time.time() - self.last < 5:
-            return False
-        self.last = time.time()
-        t = package_temp()
-        self.streak = self.streak + 1 if (t is not None and t > ABORT) else 0
-        if self.streak == 1:
-            log("HEAT spike %.0f C during %s (abort only if sustained 15 s)" % (t, label))
-        if self.streak >= 3:
-            self.streak = 0
-            log("HEAT abort %s: above %.0f C for 15 s (%.0f C)" % (label, ABORT, t))
-            return True
-        return False
+    def disturbance(self):
+        """Average CPU of other programs over the active phase: the whole run, except for A/B cells with
+        an erasure burst, whose active phase ends with the replay (then fl_bench only waits for T_max)."""
+        end = self.wall
+        summ = os.path.join(self.out, "summary.json")
+        if is_idle_cell(self.c) and os.path.exists(summ):
+            s = json.load(open(summ))
+            end = min(self.wall, s["replay_s"] + s.get("load_flush_compact_s", 0) + 5)
+        sel = [(dt, o) for t, dt, o in self.samples if t <= end + 0.5]
+        span = sum(dt for dt, _ in sel)
+        return (sum(dt * o for dt, o in sel) / span if span else 0.0), end
 
 
-def record(r, outcome, src_dir):
-    run_dir = r.out
+def headline(run_dir):
+    sys.path.insert(0, os.path.join(ROOT, "bridge"))
+    from forgetlsm_bridge import experiments as EX
+    m = EX.run_metrics(run_dir)
+
+    def op(o, q):
+        return (m["ops"]["all"].get(o) or {}).get(q)
+    return {"read_current_p95_us": op("read_current", "p95"), "correct_p95_us": op("correct", "p95"),
+            "managed_median_us": m["managed_median_us"], "censored": m["censored"],
+            "write_amplification": m["write_amplification"], "replay_s": m["replay_s"]}
+
+
+def superseded_dir(cell, n):
+    base = os.path.join(RES, "superseded")
+    os.makedirs(base, exist_ok=True)
+    k = 1
+    while os.path.exists(os.path.join(base, "%s_r%d.%d" % (cell, n, k))):
+        k += 1
+    return os.path.join(base, "%s_r%d.%d" % (cell, n, k))
+
+
+def unload(cell, n):
+    """Removes a run's experiment symlinks and its catalogue rows (all experiments)."""
+    labels = []
+    for ln in glob.glob(os.path.join(RES, "E[1-6]", "E[1-6]_%s_r%d" % (cell, n))):
+        labels.append(os.path.basename(ln))
+        os.unlink(ln)
+    if labels:
+        sql = "DELETE FROM %s.run WHERE run_label IN (%s);" % (SCHEMA, ", ".join("'%s'" % l for l in labels))
+        r = subprocess.run(["psql", "-X", "-q", "-d", "forgetlsm", "-c", sql], capture_output=True, text=True)
+        if r.returncode:
+            log("UNLOAD FAILED %s r%d: %s" % (cell, n, (r.stdout + r.stderr).strip()[-300:]))
+    return labels
+
+
+def rewrite_manifest(recs):
+    tmp = MANIFEST + ".tmp"
+    with open(tmp, "w") as f:
+        for r in recs:
+            f.write(json.dumps(r, sort_keys=True) + "\n")
+    os.replace(tmp, MANIFEST)
+
+
+def supersede_since(since, reason):
+    """Marks every recorded run that started at or after `since` as disturbed and superseded; moves its
+    files to results/superseded/, removes it from results/E*/ and from the catalogue. Nothing is deleted."""
+    cut = datetime.datetime.strptime(since, "%Y-%m-%d %H:%M")
+    recs = records()
+    shutil.copy(MANIFEST, MANIFEST + ".before_%s" % time.strftime("%Y%m%dT%H%M%S"))
+    n = 0
+    for r in recs:
+        if r.get("superseded"):
+            continue
+        started = datetime.datetime.fromisoformat(r["finished_at"]) - datetime.timedelta(seconds=r["wall_s"])
+        r.setdefault("started_at", started.isoformat(timespec="seconds"))
+        if started < cut:
+            continue
+        src = os.path.join(ROOT, r["dir"])
+        if os.path.isdir(src):
+            dst = superseded_dir(r["cell"], r["run"])
+            shutil.move(src, dst)
+            r["dir"] = os.path.relpath(dst, ROOT)
+        r["unloaded"] = unload(r["cell"], r["run"])
+        r.update(superseded=True, disturbed=True, disturbed_reason=reason)
+        n += 1
+    rewrite_manifest(recs)
+    log("SUPERSEDED %d runs that started at or after %s (%s)" % (n, since, reason))
+    return n
+
+
+def record(r, outcome, src_dir, tier):
     rec = {"cell": r.c["cell"], "run": r.n, "seed": SEED, "config": r.c["config"], "params": r.c["params"],
-           "experiments": r.c["experiments"], "dir": os.path.relpath(run_dir, ROOT), "outcome": outcome,
-           "wall_s": round(r.wall, 1), "heat_redos": r.heat,
-           "finished_at": datetime.datetime.now().isoformat(timespec="seconds")}
-    man = os.path.join(run_dir, "manifest.json")
+           "experiments": r.c["experiments"], "dir": os.path.relpath(r.out, ROOT), "outcome": outcome,
+           "wall_s": round(r.wall, 1), "heat_redos": r.heat, "tier": tier,
+           "started_at": datetime.datetime.fromtimestamp(r.t0).isoformat(timespec="seconds"),
+           "finished_at": datetime.datetime.now().isoformat(timespec="seconds"),
+           "no_turbo": r.cond["no_turbo"], "platform_profile": r.cond["platform_profile"],
+           "temp_start_c": r.temp_start, "temp_end_c": r.temp_end,
+           "cpu_samples": os.path.relpath(r.cpu_file, ROOT)}
+    other, end = r.disturbance()
+    rec["other_cpu_cores_active"] = round(other, 4)
+    rec["active_phase_s"] = round(end, 1)
+    rec["disturbed"] = other > DISTURB
+    man = os.path.join(r.out, "manifest.json")
     if os.path.exists(man):
         m = json.load(open(man))
         rec["commit"], rec["dirty"] = m.get("git_commit"), m.get("git_dirty")
-        s = json.load(open(os.path.join(run_dir, "summary.json")))
+        s = json.load(open(os.path.join(r.out, "summary.json")))
         rec["requests"], rec["completed"], rec["replay_s"] = s["requests"], s["completed"], s["replay_s"]
     else:
         rec["commit"] = git_commit(src_dir)
+    if rec["disturbed"]:
+        dst = superseded_dir(r.c["cell"], r.n)
+        if os.path.isdir(r.out):
+            shutil.move(r.out, dst)
+        rec.update(dir=os.path.relpath(dst, ROOT), superseded=True,
+                   disturbed_reason="other programs used %.3f cores on average in the active phase (limit %.2f)" % (other, DISTURB))
+    elif outcome == "ok":
+        try:
+            rec["metrics"] = headline(r.out)
+        except Exception as e:                     # never lose the record over a summary
+            rec["metrics_error"] = str(e)[:200]
     with open(MANIFEST, "a") as f:
         f.write(json.dumps(rec, sort_keys=True) + "\n")
-    log("done %s: %s, %d s, %s/%s completed" % (r.name(), outcome, r.wall, rec.get("completed"), rec.get("requests")))
+    log("done %s: %s%s, %d s, %s/%s completed, other programs %.3f cores" % (
+        r.name(), outcome, " DISTURBED (superseded, redo at the end of the tier)" if rec["disturbed"] else "",
+        r.wall, rec.get("completed"), rec.get("requests"), other))
+    return rec
 
 
 class HeatStop(Exception):
     pass
 
 
-def schedule(a, todo, threads):
-    """Runs `todo` in order. Active cells one at a time; A/B idle cells overlapped if asked."""
+def est_wall(c):
+    """Seconds a run of cell c is expected to take: the slowest recorded run of the same cell, else
+    T_max + a replay scaled from recorded runs of the same configuration by trace length."""
+    same = [r["wall_s"] for r in records() if r["cell"] == c["cell"]]
+    if same:
+        return max(same)
+    p = c["params"]
+    tf = os.path.join(RES, "traces", trace_name(p) + ".jsonl")
+    lines = sum(1 for _ in open(tf)) if os.path.exists(tf) else p["subjects"] * (p["versions"] + 2) * 5   # rough, no trace yet
+    per = [r["replay_s"] / max(1, sum(1 for _ in open(os.path.join(RES, "traces", trace_name(r["params"]) + ".jsonl"))))
+           for r in records() if r["config"] == c["config"] and r.get("replay_s") and not r.get("superseded")
+           and os.path.exists(os.path.join(RES, "traces", trace_name(r["params"]) + ".jsonl"))]
+    per_line = max(per) if per else 2e-4
+    return lines * per_line * 1.5 + (600 + 60 if is_idle_cell(c) else 120)
+
+
+def schedule(a, todo, threads, tier):
     src_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(a.bin))))
-    pending_loads = []          # (cell, run_dir, n): loaded when no run is active
-    heat = Heat()
-    running = []                # Run objects; at most one active, at most one idle partner
-
-    def finish(r):
-        oc = r.outcome()
-        if oc == "retry":
-            return False
-        record(r, oc, src_dir)
-        if oc != "failed":
-            pending_loads.append((r.c, r.out, r.n))
-        return True
-
-    def flush_loads():
-        while pending_loads:
-            c, d, n = pending_loads.pop(0)
-            link_and_load(c, d, n, not a.no_load)
-
-    def step():
-        """One poll of every running run; handles exits, heat and redo. Returns the active run or None."""
-        for r in list(running):
-            if r.poll(active=not r.idle) == "exited":
-                running.remove(r)
-                if not finish(r):
-                    r.start()
-                    running.append(r)
-        act = next((r for r in running if not r.idle), None)
-        if act and heat.check(act.name()):
-            act.stop()
-            act.heat += 1
-            running.remove(act)
-            if act.heat > 2:
-                raise HeatStop(act.name())
-            cool_down("redo %s" % act.name())
-            act.start()
-            running.append(act)
-        if not any(not r.idle for r in running):
-            flush_loads()
-        return act
-
-    for c, n in todo:
+    hard = datetime.datetime.strptime(a.hard_stop, "%Y-%m-%d %H:%M") if a.hard_stop else None
+    queue = list(todo)
+    redo = []
+    while queue or redo:
+        if not queue:
+            queue, redo = redo, []
+            log("tier %s: redoing %d disturbed run(s) at the end of the tier" % (tier, len(queue)))
+        c, n, tries = queue.pop(0)
         trace = ensure_trace(c["params"], False)
-        overlap = a.overlap == "on" and is_idle_cell(c)
-        # wait for room: no active run, and (overlap) at most one idle partner / (no overlap) nothing running
-        while running and (not overlap or any(not r.idle for r in running) or len(running) >= 2
-                           or not all(is_idle_cell(r.c) for r in running)):
-            step()
-            time.sleep(1)
-        flush_loads()
+        if hard:
+            need = est_wall(c) + READY_IDLE_S + 60
+            if datetime.datetime.now() + datetime.timedelta(seconds=need) > hard:
+                log("HARD STOP: %s r%d needs about %d s and cannot finish by %s; not started" % (c["cell"], n, need, a.hard_stop))
+                continue
         r = Run(a.bin, c, trace, n, threads)
-        r.start()
-        running.append(r)
-        if not overlap:
-            while r in running:
-                step()
-                time.sleep(1)
-    while running:
-        step()
-        time.sleep(1)
-    flush_loads()
+        r.disturbed_tries = tries
+        while True:
+            wait_ready(r.name())
+            res = r.run()
+            if res == "hot":
+                r.heat += 1
+                if r.heat > 2:
+                    raise HeatStop(r.name())
+                continue
+            oc = r.outcome()
+            if oc == "retry":
+                continue
+            break
+        rec = record(r, oc, src_dir, tier)
+        if rec["disturbed"]:
+            if tries + 1 < 3:
+                redo.append((c, n, tries + 1))
+            else:
+                log("DISTURBED three times: %s r%d left missing (k of 3 runs)" % (c["cell"], n))
+        elif oc != "failed":
+            link_and_load(c, r.out, n, not a.no_load)
 
 
 def overlap_test(a, threads):
-    """ADR-31: the same A cell at 1,000 subjects alone (twice) and once while another A run sits
-    in its idle cleanup wait; compares measured-phase latency p50/p95/p99."""
-    base = os.path.join(RES, "overlap_test")
-    os.makedirs(base, exist_ok=True)
-    test = {"cell": "A_s1000_v4_f5_dl5_b1_c0", "config": "A", "experiments": [],
-            "params": dict(BASE, subjects=1000)}
-    partner = {"cell": "A_s10000_v4_f10_dl5_b1_c0", "config": "A", "experiments": [],
-               "params": dict(BASE, frac=10)}
-    tt, tp = ensure_trace(test["params"], False), ensure_trace(partner["params"], False)
-    heat = Heat()
+    log("the overlap test was run on 2026-11-20 (results/overlap_test/result.json); its Run API is retired")
+    return 0
 
-    def run_alone(tag):
-        r = Run(a.bin, test, tt, 1, threads, out=os.path.join(base, tag))
-        r.start()
-        while r.poll(True) is None:
-            if heat.check(r.name()):
-                r.stop()
-                raise HeatStop(r.name())
-            time.sleep(1)
-        return r
 
-    log("overlap test: alone_1")
-    run_alone("alone_1")
-    log("overlap test: partner (A, 10,000 subjects, 10% erasure) until idle, then the overlapped run")
-    p = Run(a.bin, partner, tp, 1, threads, out=os.path.join(base, "partner"))
-    p.start()
-    while p.poll(True) is None and not p.idle:
+def measure_idle(seconds):
+    m = CpuMeter()
+    tot = [0, 0, 0, 0]
+    for _ in range(seconds):
         time.sleep(1)
-    if not p.idle:
-        log("overlap test: reject: the partner run never became idle (under 30%% of a core for 10 s) before it ended")
-        json.dump({"decision": "reject", "reason": "partner never idle"}, open(os.path.join(base, "result.json"), "w"))
-        return 4
-    o = Run(a.bin, test, tt, 1, threads, out=os.path.join(base, "overlapped"))
-    p_ticks0, t0 = cpu_ticks(p.proc.pid), time.time()
-    o.start()
-    p_cpu = []
-    while o.poll(True) is None:
-        if not o.idle:
-            pt = cpu_ticks(p.proc.pid)
-            if pt is not None and p_ticks0 is not None:
-                p_cpu.append((pt - p_ticks0) / TICK / max(1e-6, time.time() - t0))
-        if heat.check(o.name()):
-            o.stop()
-            p.stop()
-            raise HeatStop(o.name())
-        p.poll(False)
-        time.sleep(1)
-    while p.poll(False) is None:
-        time.sleep(1)
-    log("overlap test: alone_2")
-    run_alone("alone_2")
-    # compare
-    import csv as _csv
+        dt, o, b, k, r = m.sample()
+        tot = [tot[0] + dt, tot[1] + o * dt, tot[2] + k * dt, tot[3] + r * dt]
+    print("over %.0f s: other programs %.4f cores, kernel threads %.4f, runner %.4f, package %.0f C"
+          % (tot[0], tot[1] / tot[0], tot[2] / tot[0], tot[3] / tot[0], package_temp() or -1))
+    return 0
 
-    def pcts(tag):
-        d = os.path.join(base, tag)
-        ms = json.load(open(os.path.join(d, "summary.json")))["phase_start_us"]["measure"]
-        by = {"all": []}
-        for row in _csv.DictReader(open(os.path.join(d, "latency.csv"))):
-            if int(row["start_us"]) < ms or row["op"] in ("advance_clock", "request_erasure"):
-                continue
-            v = int(row["latency_us"])
-            by["all"].append(v)
-            by.setdefault(row["op"], []).append(v)
-        out = {}
-        for k, v in by.items():
-            v.sort()
-            out[k] = {q: v[max(0, -(-q * len(v) // 100) - 1)] for q in (50, 95, 99)}
-        return out
 
-    A1, A2, O = pcts("alone_1"), pcts("alone_2"), pcts("overlapped")
-    rows, ok = [], True
-    for op in ["all"] + sorted(k for k in O if k != "all"):
-        for q in (50, 95, 99):
-            a1, a2, ov = A1[op][q], A2[op][q], O[op][q]
-            mean = (a1 + a2) / 2
-            dev = (ov - mean) / mean if mean else 0
-            within = abs(dev) <= 0.03 or min(a1, a2) <= ov <= max(a1, a2)
-            rows.append({"op": op, "q": q, "alone_1": a1, "alone_2": a2, "overlapped": ov,
-                         "dev_vs_mean": round(dev, 4), "pass": within})
-            if op == "all" and not within:
-                ok = False
-    res = {"decision": "adopt" if ok else "reject", "criterion": "pooled measured-phase latency p50, p95, p99 of the "
-           "overlapped run within 3% of the mean of the two alone runs, or within their spread",
-           "partner_cpu_during_overlapped_active_phase_cores": round(max(p_cpu), 3) if p_cpu else None,
-           "rows": rows}
-    json.dump(res, open(os.path.join(base, "result.json"), "w"), indent=1)
-    log("overlap test: %s (pooled p50/p95/p99 %s)" % (res["decision"], [(r["q"], r["alone_1"], r["alone_2"], r["overlapped"])
-                                                                       for r in rows if r["op"] == "all"]))
-    return 0 if ok else 4
+def order_for(tier, cells, runs, done, recs):
+    sup = {(r["cell"], r["run"]) for r in recs if r.get("superseded")}
+    todo = [(c, n) for c in cells if tier_of(c) == tier for n in range(1, runs + 1) if (c["cell"], n) not in done]
+    if tier == "1":       # never-run first (rest of E3, E4 small), then the redo of the superseded runs
+        todo.sort(key=lambda x: (x[0]["cell"], x[1]) in sup)
+    elif tier == "3":     # cheapest first
+        todo.sort(key=lambda x: est_wall(x[0]))
+    return [(c, n, 0) for c, n in todo]
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--tier", choices=["1", "2c", "3"], default="1",
+                    help="1 (default): E1-E4 C/D below 100,000 subjects and the redo; 2c: C/D at 100,000; 3: the A/B tail")
     ap.add_argument("--only", default="E1,E2,E3,E4,E5,E6")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--bin", default=os.environ.get("FL_BENCH", os.path.join(ROOT, "build", "src", "bench", "fl_bench")))
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-load", action="store_true")
-    ap.add_argument("--overlap", choices=["on", "off"], default="off")
-    ap.add_argument("--overlap-test", action="store_true")
+    ap.add_argument("--overlap", choices=["off"], default="off", help="overlap was rejected by the overlap test (ADR-31)")
+    ap.add_argument("--hard-stop", default=None, help="'YYYY-MM-DD HH:MM': start no run that cannot finish by then "
+                    "(tier 3 default %s)" % HARD_STOP_TAIL)
+    ap.add_argument("--supersede-since", default=None, help="'YYYY-MM-DD HH:MM': mark runs started then or later as superseded")
+    ap.add_argument("--reason", default="disturbed")
+    ap.add_argument("--measure-idle", type=int, default=0)
     a = ap.parse_args(argv)
+    if a.tier == "3" and not a.hard_stop:
+        a.hard_stop = HARD_STOP_TAIL
     threads = int(os.environ.get("FL_JOBS", "3"))
     os.makedirs(STATE, exist_ok=True)
-    if a.overlap_test:
-        try:
-            return overlap_test(a, threads)
-        except HeatStop as e:
-            log("overlap test stopped for heat during %s; redo it after cooling" % e)
-            return 3
+    if a.measure_idle:
+        return measure_idle(a.measure_idle)
+    if a.supersede_since:
+        supersede_since(a.supersede_since, a.reason)
+        return 0
     want = set(a.only.split(","))
     cells = [c for c in plan() if want & set(c["experiments"])]
     with open(os.path.join(STATE, "plan.json"), "w") as f:
         json.dump(plan(), f, indent=1)
-    done = finished()
-    todo = [(c, n) for c in cells for n in range(1, a.runs + 1) if (c["cell"], n) not in done]
-    # CPU-active cells first, A/B idle waits last; inside each part the plan's order
-    todo.sort(key=lambda x: is_idle_cell(x[0]))
-    print("%d cells, %d runs selected, %d already finished, %d to run (overlap %s)" %
-          (len(cells), len(cells) * a.runs, len(cells) * a.runs - len(todo), len(todo), a.overlap))
+    todo = order_for(a.tier, cells, a.runs, finished(), records())
+    print("tier %s: %d runs to run (hard stop %s)" % (a.tier, len(todo), a.hard_stop or "none"))
     if a.dry_run:
-        for c, n in todo:
-            print("  %s r%d  (%s)%s" % (c["cell"], n, ",".join(c["experiments"]), "  [idle wait]" if is_idle_cell(c) else ""))
+        for c, n, _ in todo:
+            print("  %s r%d  (%s)" % (c["cell"], n, ",".join(c["experiments"])))
         return 0
+    log("tier %s started: %d runs (conditions: < %.0f C and %d s idle before each run; heat abort after %d s above %.0f C; "
+        "disturbed above %.2f cores of other programs)" % (a.tier, len(todo), READY_C, READY_IDLE_S, ABORT_S, ABORT, DISTURB))
     try:
-        schedule(a, todo, threads)
+        schedule(a, todo, threads, a.tier)
     except HeatStop as e:
-        log("STOP: %s stopped for heat three times (still hot after two cool-downs); nothing recorded for it" % e)
+        log("STOP: %s stopped for heat three times; nothing recorded for it" % e)
         return 3
-    log("all selected runs finished")
+    log("tier %s finished; the schedule stops here and waits for the user" % a.tier)
     return 0
 
 
