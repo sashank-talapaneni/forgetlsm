@@ -579,6 +579,10 @@ def schedule(a, todo, threads, tier):
         if not queue:
             queue, redo = redo, []
             log("tier %s: redoing %d disturbed run(s) at the end of the tier" % (tier, len(queue)))
+        if os.path.exists(os.path.join(STATE, "STOP")):
+            os.unlink(os.path.join(STATE, "STOP"))
+            log("STOP file found: stopped cleanly between runs; restart with the same command")
+            return
         c, n, tries = queue.pop(0)
         trace = ensure_trace(c["params"], False)
         if hard:
@@ -630,10 +634,21 @@ def measure_idle(seconds):
 def order_for(tier, cells, runs, done, recs):
     sup = {(r["cell"], r["run"]) for r in recs if r.get("superseded")}
     todo = [(c, n) for c in cells if tier_of(c) == tier for n in range(1, runs + 1) if (c["cell"], n) not in done]
-    if tier == "1":       # never-run first (rest of E3, E4 small), then the redo of the superseded runs
-        todo.sort(key=lambda x: (x[0]["cell"], x[1]) in sup)
-    elif tier == "3":     # cheapest first
-        todo.sort(key=lambda x: est_wall(x[0]))
+    if tier == "1":       # user order of 2026-11-21 00:45: the redo of the superseded runs first (plan order:
+        # E1 A-D, E2 C/D, E3 C deadline 1 s), then the never-run cells (rest of E3, E4 C/D small)
+        todo.sort(key=lambda x: (x[0]["cell"], x[1]) not in sup)
+    elif tier == "3":     # by what feeds the figures: E2 5% (E5, E6), E4 1 and 16 versions (E6), E2 other
+        # fractions, E4 1,000 subjects, E4 100,000 subjects
+        def rank(c):
+            p = c["params"]
+            if p["subjects"] == 100000:
+                return 4
+            if p["subjects"] == 1000:
+                return 3
+            if p["versions"] != 4:
+                return 1
+            return 0 if p["frac"] == 5 else 2
+        todo.sort(key=lambda x: (rank(x[0]), x[0]["params"]["frac"], x[0]["params"]["versions"], x[0]["config"], x[1]))
     return [(c, n, 0) for c, n in todo]
 
 
