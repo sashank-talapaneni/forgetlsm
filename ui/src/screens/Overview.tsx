@@ -8,7 +8,6 @@ import {
   Link2,
   PauseCircle,
   ShieldCheck,
-  Users,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { EngineState } from '../lib/api';
@@ -188,18 +187,6 @@ export function Overview({ engine, connection }: Props) {
                 <InfoTip label="About the audit count" below>
                   Events in the hash-chained audit log, as read by the bridge. It reads the log once a second, so the count
                   can trail the latest command by a moment.
-                </InfoTip>
-              </dd>
-            </div>
-            <div>
-              <dt>
-                <Users aria-hidden="true" /> Subjects
-              </dt>
-              <dd className="faint">
-                not reported{' '}
-                <InfoTip label="Why the subject count is missing" below>
-                  The engine has no command that lists or counts subjects, so there is no endpoint for it and the console
-                  shows no number it cannot get from the engine. Adding one is an engine change, and the engine is frozen.
                 </InfoTip>
               </dd>
             </div>

@@ -372,7 +372,8 @@ def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: 
                 except (OSError, ValueError):
                     continue
                 files = sorted(x for x in os.listdir(d) if x.endswith((".csv", ".json")))
-                entry = {"run": name, "summary": summary, "files": files}
+                entry = {"run": name, "summary": summary, "files": files,
+                         "written_at": RS.written_at(os.path.join(d, "summary.json"))}
                 try:
                     entry["label"] = RS.label(d)
                 except (OSError, ValueError):

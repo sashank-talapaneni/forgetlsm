@@ -50,6 +50,8 @@ export function spaced(pos: number[], gap: number, limit: number): boolean[] {
 
 /** Approximate width of a label at the version-label size (viewBox units). */
 const LABEL_CHAR = 8.6;
+/** The compact grid draws version labels at 16 px (Prompt 19: larger labels in the Records preview). */
+const LABEL_CHAR_COMPACT = 9.4;
 
 /**
  * Where to draw a version label so the as-of crosshair does not run through it (ADR-27
@@ -170,10 +172,10 @@ export function BitemporalGrid({ versions, highlight, asOf, label, compact, fres
           const h = r.yStart - r.yEnd;
           if (h <= 26) return null;
           const right = r.x2 - (r.openValid ? 42 : 10);
-          const fit = fitLabel(`#${r.ordinal} · ${payloadLabel(r.version.payload)}`, w - (r.openValid ? 66 : 34));
+          const fit = fitLabel(`#${r.ordinal} · ${payloadLabel(r.version.payload)}`, w - (r.openValid ? 66 : 34), compact ? 10.4 : 9.5);
           if (!fit) return null;
           const cross = asOf && vDay !== null ? { x: L.x(vDay), y: L.y(asOf.kUs) } : null;
-          const p = placeLabel({ x1: r.x1, x2: r.x2, top: r.yEnd, bottom: r.yStart, right }, fit.length * LABEL_CHAR, cross);
+          const p = placeLabel({ x1: r.x1, x2: r.x2, top: r.yEnd, bottom: r.yStart, right }, fit.length * (compact ? LABEL_CHAR_COMPACT : LABEL_CHAR), cross);
           return (
             <text
               key={r.version.version_id}
@@ -188,7 +190,7 @@ export function BitemporalGrid({ versions, highlight, asOf, label, compact, fres
       </g>
 
       <g className="ticks" textAnchor="middle">
-        {spaced(L.validTicks.map(L.x), 96, BOX.right - 60).map((keep, i) =>
+        {spaced(L.validTicks.map(L.x), compact ? 112 : 96, BOX.right - 60).map((keep, i) =>
           keep ? (
             <text key={'tx' + L.validTicks[i]} x={L.x(L.validTicks[i])} y={BOX.bottom + 26}>
               {fromDay(L.validTicks[i])}

@@ -15,11 +15,11 @@ import { useEngine } from './lib/useEngine';
 import { useTheme } from './design/theme';
 import { Overview } from './screens/Overview';
 import { Timeline } from './screens/Timeline';
-import { Placeholder } from './screens/Placeholder';
 import { Records } from './screens/Records';
 import { Erasure } from './screens/Erasure';
 import { Audit } from './screens/Audit';
 import { Demo } from './screens/Demo';
+import { Results } from './screens/Results';
 import { Terminal } from './components/Terminal';
 import { ToastProvider, useToast } from './components/Toasts';
 
@@ -140,15 +140,7 @@ function Shell() {
           {route === 'records' && <Records engine={s} revision={engine.revision} ready={ready} />}
           {route === 'erasure' && <Erasure engine={s} revision={engine.revision} ready={ready} />}
           {route === 'audit' && <Audit engine={s} revision={engine.revision} ready={ready} />}
-          {route === 'results' && (
-            <Placeholder
-              title="Results"
-              icon={BarChart3}
-              when="P9 experiments"
-              what="Plots of the measured benchmark runs"
-              will={['Experiments E1 to E6 across configurations A to D', 'Only measured runs; sample data is labelled']}
-            />
-          )}
+          {route === 'results' && <Results />}
           {route === 'demo' && (
             <Demo engine={s} revision={engine.revision} ready={ready} presenting={presenting} onPresent={setPresenting} />
           )}

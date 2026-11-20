@@ -144,7 +144,7 @@ Subjects: there is no GET /api/subjects. The session has no command that lists o
 
 | Method and path | Body or query | Answer |
 |---|---|---|
-| GET /api/results/{E1..E6, PILOT} | | as above; each run also has `label`: `{"config", "seed", "subjects", "commit", "dirty", "encrypt", "cleanup"}` |
+| GET /api/results/{E1..E6, PILOT} | | as above; each run also has `label`: `{"config", "seed", "subjects", "commit", "dirty", "encrypt", "cleanup"}` and `written_at` (summary.json time, UTC) |
 | GET /api/results/{E1..E6, PILOT}/{run} | `run` = the fl_bench `--out` directory name | `{"experiment", "run", "measured": true, "label", "summary", "environment", "timeline": [erasure_timeline.csv rows, µs since replay start], "latency": [{"op", "count", "p50", "p95", "p99", "max"}], "write": {"logical_bytes", "flush_bytes", "compaction_write_bytes", "compaction_read_bytes", "wal_bytes", "write_amplification"}, "lsm": {"deepest_level", "column_families": {name: {"files_per_level", "live_sst_bytes", "estimate_num_keys"}}}, "cleanup"}` |
 
 Read-only; reads only the five files fl_bench wrote in `results/<experiment>/<run>/`. Latency percentiles are nearest rank over the measured phase (`start_us >= phase_start_us.measure`), and write amplification is `(flush + compaction write + WAL bytes) / logical bytes`, both exactly as `analysis/load_catalogue.py` (tested against it). `subjects` comes from the header of the trace the run replayed (the manifest's `trace_file`, or a file of the same name next to the run directory) and is `null` when that trace is gone. Errors: 400 `run` (not a plain directory name), 404 `NO_RESULTS` (directory or one of the five files missing).

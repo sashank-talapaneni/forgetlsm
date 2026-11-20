@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Link2, Link2Off } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronLeft, Link2, Link2Off } from 'lucide-react';
 import type { AuditEvent } from '../lib/api';
 
 export interface ChainVerdict {
@@ -38,10 +38,38 @@ export function blockStatus(seq: number, verdict?: ChainVerdict | null): 'verifi
 export function ChainStrip({ events, verdict, sweep = 0, selected, onSelect, label, compact }: Props) {
   const strip = useRef<HTMLOListElement>(null);
   const count = events.length;
-  useEffect(() => {
+  const [older, setOlder] = useState(0);
+  /** Blocks scrolled out of view on the left (for the "older events" cue). */
+  const measure = useCallback(() => {
     const el = strip.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [count]);
+    if (!el) return;
+    let n = 0;
+    el.querySelectorAll<HTMLElement>('li.link-block').forEach((li) => {
+      if (li.offsetLeft + li.offsetWidth / 2 < el.scrollLeft) n++;
+    });
+    setOlder(n);
+  }, []);
+  // Start at the newest event, without the smooth scroll (Prompt 19: at 1280 px the strip
+  // used to open part-way); again when events arrive, after a sweep and on resize.
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const toEnd = () => {
+      el.style.scrollBehavior = 'auto';
+      el.scrollLeft = el.scrollWidth;
+      el.style.scrollBehavior = '';
+      measure();
+    };
+    toEnd();
+    const raf = requestAnimationFrame(toEnd); // after fonts and layout settle
+    if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(raf);
+    const ro = new ResizeObserver(toEnd);
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [count, sweep, measure]);
   useEffect(() => {
     const el = strip.current;
     if (!el || !verdict || verdict.ok || verdict.seq === null) return;
@@ -51,7 +79,18 @@ export function ChainStrip({ events, verdict, sweep = 0, selected, onSelect, lab
   const step = Math.max(25, Math.min(90, 1200 / Math.max(1, count)));
 
   return (
-    <ol className={'chain' + (compact ? ' compact' : '')} ref={strip} aria-label={label} key={sweep}>
+    <div className="chain-wrap">
+      {older > 0 && (
+        <button
+          className="chain-older"
+          onClick={() => strip.current?.scrollTo({ left: 0, behavior: 'smooth' })}
+          aria-label={`Scroll to the ${older} older ${older === 1 ? 'event' : 'events'}`}
+        >
+          <ChevronLeft aria-hidden="true" />
+          {older} older {older === 1 ? 'event' : 'events'}
+        </button>
+      )}
+    <ol className={'chain' + (compact ? ' compact' : '')} ref={strip} aria-label={label} key={sweep} onScroll={measure}>
       <li className="genesis" aria-label="Genesis: 32 zero bytes">
         <span className="mono">0000…</span>
         <span>genesis</span>
@@ -91,5 +130,6 @@ export function ChainStrip({ events, verdict, sweep = 0, selected, onSelect, lab
         );
       })}
     </ol>
+    </div>
   );
 }

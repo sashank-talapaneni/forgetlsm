@@ -12,6 +12,7 @@ import csv
 import json
 import os
 import re
+from datetime import datetime, timezone
 from typing import Optional
 
 RUN_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -25,6 +26,14 @@ def pct(sorted_vals, p):
         return None
     k = max(0, min(len(sorted_vals) - 1, int(-(-p * len(sorted_vals) // 100)) - 1))
     return sorted_vals[k]
+
+
+def written_at(path: str) -> Optional[str]:
+    """When fl_bench wrote the file (UTC, ISO 8601), so the console can show the newest run first."""
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(path), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except OSError:
+        return None
 
 
 def _load(path):

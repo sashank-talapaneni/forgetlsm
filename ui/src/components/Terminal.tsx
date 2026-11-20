@@ -56,9 +56,21 @@ export function Terminal({ entries, onClear, connection, today, demoDone }: Prop
     stored(HEIGHT_KEY, (s) => (s && Number.isFinite(Number(s)) ? clamp(Number(s)) : TERMINAL_HEIGHT.default)),
   );
   const body = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement>(null);
   const drag = useRef<{ y: number; h: number } | null>(null);
 
   useEffect(() => store(OPEN_KEY, String(open)), [open]);
+  // Publish the drawer's height (--terminal-h) so toasts sit just above it (Prompt 19).
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--terminal-h', `${el.offsetHeight}px`);
+    set();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => store(HEIGHT_KEY, String(height)), [height]);
   useEffect(() => {
     const el = body.current;
@@ -101,7 +113,7 @@ export function Terminal({ entries, onClear, connection, today, demoDone }: Prop
   const last = entries[entries.length - 1];
 
   return (
-    <section className={'terminal' + (open ? ' open' : '')} aria-label="Engine terminal and status">
+    <section ref={root} className={'terminal' + (open ? ' open' : '')} aria-label="Engine terminal and status">
       {open && (
         <div
           className="terminal-handle"

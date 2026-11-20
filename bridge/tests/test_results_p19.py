@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,7 @@ def test_list_includes_the_label_for_the_runs_table(client):
     r = client.get("/api/results/PILOT").json()
     assert [x["run"] for x in r["runs"]] == ["D_small"]
     assert r["runs"][0]["label"]["config"] == "D" and r["runs"][0]["label"]["seed"] == 3
+    assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", r["runs"][0]["written_at"])
 
 
 def test_missing_or_unsafe_run_names(client):

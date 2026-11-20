@@ -79,6 +79,18 @@
   --red-text: #ff8f86;
   --gray-ver: #7d93a3;
   --gray-fill: rgba(125, 147, 163, 0.14);
+  /* Results charts (ADR-28): erasure steps in order, then one hue in three steps for percentiles */
+  --seg-eligibility: #7d93a3;
+  --seg-block: #f0685d;
+  --seg-key: #7cc4ff;
+  --seg-tombstone: #b8a2ff;
+  --seg-cleanup: #34c3b3;
+  --pct-50: #34c3b3;
+  --pct-95: #7cc4ff;
+  --pct-99: #b8a2ff;
+  --wa-wal: #7d93a3;
+  --wa-flush: #7cc4ff;
+  --wa-compaction: #34c3b3;
   --hatch-line: rgba(125, 147, 163, 0.32);
   --accent: #7cc4ff;
   --focus: #7cc4ff;
@@ -123,6 +135,17 @@
   --red-text: #9e1b1f;
   --gray-ver: #63727d;
   --gray-fill: rgba(99, 114, 125, 0.1);
+  --seg-eligibility: #63727d;
+  --seg-block: #c42b2f;
+  --seg-key: #1f4fd1;
+  --seg-tombstone: #6a46c8;
+  --seg-cleanup: #0a7a70;
+  --pct-50: #0a7a70;
+  --pct-95: #1f4fd1;
+  --pct-99: #6a46c8;
+  --wa-wal: #63727d;
+  --wa-flush: #1f4fd1;
+  --wa-compaction: #0a7a70;
   --hatch-line: rgba(99, 114, 125, 0.28);
   --accent: #1f4fd1;
   --focus: #1f4fd1;

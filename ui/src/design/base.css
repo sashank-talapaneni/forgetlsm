@@ -137,7 +137,8 @@ code, pre, .mono { font-family: var(--font-mono); }
 .tip.below:hover .tip-body, .tip.below:focus-within .tip-body { transform: translate(-50%, 0); }
 
 /* ---------- toasts ---------- */
-.toasts { position: fixed; z-index: 50; right: var(--space-5); top: var(--space-5); display: grid; gap: var(--space-2); width: 340px; }
+/* bottom right, just above the terminal drawer, so toasts never cover the screens' top-right buttons */
+.toasts { position: fixed; z-index: 50; right: var(--space-5); bottom: calc(var(--terminal-h, var(--bar-height)) + var(--space-4)); display: grid; gap: var(--space-2); width: 340px; }
 .toast {
   display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) var(--space-4);
   background: var(--surface-raised); border: 1px solid var(--line-strong); border-left: 3px solid var(--teal);
@@ -174,7 +175,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 /* ---------- keyframes ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 @keyframes fade-slide { from { opacity: 0; transform: translateY(8px); } }
-@keyframes toast-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes grow-x { from { transform: scaleX(0); } }
 @keyframes flash { 0% { box-shadow: var(--glow-teal); } 100% { box-shadow: none; } }
