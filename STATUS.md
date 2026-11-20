@@ -6,6 +6,8 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
+## Prompt 19c step 4 (2026-11-20): `make test` 266/266 passed (92.7 s), CPU 60 °C.
+
 ## Prompt 19c step 3 (2026-11-20): demo backup recording
 - docs/recording/demo.webm: 72 s, 1440x900, VP8, 6.9 MB; headless Chromium (Playwright recordVideo with its bundled ffmpeg in ui/.browsers, no system packages), ten presenter steps from a clean start (POST /api/demo/0), 6 s per step, no page errors. Regenerate: `ui/scripts/record.sh`.
 - Found while checking it: with a pause over 5 s between steps 8 and 9 the cleanup job (paused at 8, run at 9) misses its 5 s real-time deadline, so the engine logs DEADLINE_MISSED (seq 12) before CLEANUP_COMPLETED (seq 13); the request still completes with 0 hits and step 10 says 13 events. Spec behaviour, not changed; documented in docs/DEMO_CHECKLIST.md (timing note). A live presenter will usually see 13.
