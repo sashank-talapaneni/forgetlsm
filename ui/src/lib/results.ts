@@ -127,7 +127,7 @@ export function resultsView(list: RunList | null, error: { status: number; code:
     return { kind: 'error', message: error.message };
   }
   if (!list) return { kind: 'loading' };
-  const runs = list.runs.filter((r) => r.files.includes('summary.json'));
+  const runs = (Array.isArray(list.runs) ? list.runs : []).filter((r) => Array.isArray(r.files) && r.files.includes('summary.json'));
   if (!list.measured || runs.length === 0) return { kind: 'empty', message: 'No measured runs yet.' };
   return { kind: 'ready', runs };
 }

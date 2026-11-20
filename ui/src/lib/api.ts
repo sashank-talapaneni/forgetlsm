@@ -1,5 +1,6 @@
 // Client for the bridge (docs/protocol.md, "Bridge HTTP API"). IDs stay strings end to end.
 import type { RunDetail, RunList } from './results';
+import type { CellList } from './experiments';
 
 export interface Reply<R = unknown> {
   command: string; // the CLI command line as typed
@@ -180,6 +181,7 @@ export const api = {
   verify: () => call<{ verify: Reply<VerifyResult>; events: AuditEvent[] }>('/api/verify', json('POST')),
   tamper: (seq?: number) => call<TamperResult>('/api/verify/tamper', json('POST', seq === undefined ? {} : { seq })),
   results: (experiment: string) => call<RunList>(`/api/results/${encodeURIComponent(experiment)}`),
+  resultCells: (experiment: string) => call<CellList>(`/api/results/${encodeURIComponent(experiment)}/cells`),
   resultRun: (experiment: string, run: string) =>
     call<RunDetail>(`/api/results/${encodeURIComponent(experiment)}/${encodeURIComponent(run)}`),
   demo: (n: number) => call<DemoStep | { restarted: true; lines: string[] }>(`/api/demo/${n}`, json('POST')),

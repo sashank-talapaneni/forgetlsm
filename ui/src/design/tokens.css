@@ -85,6 +85,12 @@
   --seg-key: #7cc4ff;
   --seg-tombstone: #b8a2ff;
   --seg-cleanup: #34c3b3;
+  --cfg-a: #93a4b8;
+  --cfg-b: #b394ff;
+  --cfg-c: #f2b45a;
+  --cfg-d: #34c3b3;
+  --hatch-bg: rgba(242, 92, 92, 0.12);
+  --hatch-line: rgba(242, 92, 92, 0.75);
   --pct-50: #34c3b3;
   --pct-95: #7cc4ff;
   --pct-99: #b8a2ff;
@@ -140,6 +146,12 @@
   --seg-key: #1f4fd1;
   --seg-tombstone: #6a46c8;
   --seg-cleanup: #0a7a70;
+  --cfg-a: #5b6b7d;
+  --cfg-b: #7a4fe0;
+  --cfg-c: #b26b00;
+  --cfg-d: #0a7a70;
+  --hatch-bg: rgba(200, 40, 40, 0.08);
+  --hatch-line: rgba(200, 40, 40, 0.7);
   --pct-50: #0a7a70;
   --pct-95: #1f4fd1;
   --pct-99: #6a46c8;

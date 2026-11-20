@@ -693,3 +693,22 @@ table.lsm td { text-align: center; }
 .chain-older.compact { padding-right: var(--space-5); }
 .chain-older svg { width: 16px; height: 16px; }
 .chain-older:hover { color: var(--text); }
+
+/* ---------- Results: experiment view (Prompt 20, ADR-31) ---------- */
+.results-tabs { margin-top: var(--space-3); }
+.results-svg .whisker line { stroke: var(--text); stroke-width: 1.5; opacity: 0.85; }
+.results-svg .over-tmax { stroke-width: 1.5; }
+.results-svg .over-label { fill: var(--red); font-size: 13px; }
+.results-svg .bar-cfg { fill: var(--text-2); font-size: 13px; font-family: var(--font-mono); }
+.results-svg .group-label { fill: var(--text); font-size: 14px; }
+.results-svg .na { fill: var(--text-3); font-size: 13px; }
+.results-svg .burst-mark { stroke: var(--red); stroke-dasharray: 4 4; }
+.results-svg .burst-label { fill: var(--red); font-size: 12px; }
+.results-svg .tick-x, .results-svg .axis-x { fill: var(--text-2); font-size: 13px; }
+.results-svg .series:focus-visible { outline: none; stroke-width: 4; }
+.metric-pick { display: inline-flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--text-2); font-size: var(--text-sm); }
+.metric-pick select { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px 8px; font: inherit; max-width: 100%; }
+.seg-toggle { display: flex; gap: var(--space-1); margin-bottom: var(--space-2); }
+.cells-table td .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
+.cells-table td.over-cell { color: var(--red); }
+.runs-scroll { max-height: 420px; overflow-y: auto; }

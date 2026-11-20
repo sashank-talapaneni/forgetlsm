@@ -40,6 +40,7 @@ from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from . import results as RS
+from . import experiments as EX
 from . import tamper as T
 from . import validate as V
 from .demo import Demo, DemoOrderError, transcript
@@ -361,7 +362,7 @@ def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: 
         if exp not in EXPERIMENTS:
             return _error(400, "INVALID_INPUT", "Experiment must be one of: %s." % ", ".join(EXPERIMENTS),
                           "experiment")
-        base = os.path.join(b.results_dir, exp.lower())
+        base = _exp_dir(exp)
         runs = []
         if os.path.isdir(base):
             for name in sorted(os.listdir(base)):
@@ -383,6 +384,23 @@ def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: 
             return _error(404, "NO_RESULTS", "No measured runs for %s yet (results/%s is empty)." % (exp, exp.lower()))
         return {"experiment": exp, "measured": True, "runs": runs}
 
+    def _exp_dir(exp: str) -> str:
+        """results/pilot (lower case, scripts/pilot.sh) or results/E1..E6 (scripts/run_all.py)."""
+        low = os.path.join(b.results_dir, exp.lower())
+        return low if os.path.isdir(low) else os.path.join(b.results_dir, exp)
+
+    @app.get("/api/results/{experiment}/cells")
+    def result_cells(experiment: str):
+        """Experiment cells: median of the per-run statistics with min-max (ADR-31)."""
+        exp = experiment.upper()
+        if exp not in EXPERIMENTS or exp == "PILOT":
+            return _error(400, "INVALID_INPUT", "Cells exist for E1 to E6 only.", "experiment")
+        out = EX.cells(_exp_dir(exp), exp)
+        if not out["cells"]:
+            return _error(404, "NO_RESULTS", "No measured runs for %s yet (scripts/run_all.sh writes results/%s)."
+                          % (exp, exp))
+        return out
+
     @app.get("/api/results/{experiment}/{run}")
     def result_run(experiment: str, run: str):
         exp = experiment.upper()
@@ -392,7 +410,7 @@ def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: 
         if not RS.RUN_NAME.match(run):
             return _error(400, "INVALID_INPUT", "Run must be a directory name of letters, digits, _ . - "
                           "(not starting with a dot).", "run")
-        d = os.path.join(b.results_dir, exp.lower(), run)
+        d = os.path.join(_exp_dir(exp), run)
         need = ("manifest.json", "summary.json", "statistics.json", "erasure_timeline.csv", "latency.csv")
         if not all(os.path.isfile(os.path.join(d, f)) for f in need):
             return _error(404, "NO_RESULTS", "No measured run %s in results/%s (fl_bench writes %s)."

@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { ChartTip, Figure, Legend, useWidth, type Tip } from './resultsParts';
+import { ExperimentView } from './ResultsExperiment';
 import { AlertTriangle, BarChart3, FlaskConical, RefreshCw } from 'lucide-react';
 import { scaleLinear, scaleLog } from 'd3-scale';
 import { ApiError, api } from '../lib/api';
@@ -24,7 +26,18 @@ import {
   type StepKey,
 } from '../lib/results';
 
-const EXPERIMENT = 'PILOT';
+const TABS = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'PILOT'] as const;
+type TabId = (typeof TABS)[number];
+const TAB_KEY = 'forgetlsm.results.tab';
+function initialTab(): TabId {
+  try {
+    const v = localStorage.getItem(TAB_KEY);
+    if (v && (TABS as readonly string[]).includes(v)) return v as TabId;
+  } catch {
+    /* storage unavailable: default */
+  }
+  return 'E1';
+}
 const SEG_VAR: Record<StepKey, string> = {
   eligibility: 'var(--seg-eligibility)',
   block: 'var(--seg-block)',
@@ -32,82 +45,6 @@ const SEG_VAR: Record<StepKey, string> = {
   tombstone: 'var(--seg-tombstone)',
   cleanup: 'var(--seg-cleanup)',
 };
-
-/** Width of an element, kept current with a ResizeObserver. */
-function useWidth<T extends HTMLElement>(): [React.RefObject<T>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setW(el.clientWidth);
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
-}
-
-interface Tip {
-  x: number;
-  y: number;
-  body: ReactNode;
-}
-
-/** A tooltip inside a figure, placed at a point in the figure's own coordinates. */
-function ChartTip({ tip, width }: { tip: Tip | null; width: number }) {
-  if (!tip) return null;
-  const left = Math.min(Math.max(8, tip.x + 14), Math.max(8, width - 300));
-  return (
-    <div className="chart-tip" role="status" style={{ left, top: tip.y + 14 }}>
-      {tip.body}
-    </div>
-  );
-}
-
-function Figure({
-  id,
-  title,
-  caption,
-  note,
-  children,
-  wide,
-}: {
-  id: string;
-  title: string;
-  caption: string;
-  note?: ReactNode;
-  children: ReactNode;
-  wide?: boolean;
-}) {
-  return (
-    <figure className={'card fig' + (wide ? ' wide' : '')} aria-labelledby={`${id}-title`}>
-      <div className="fig-head">
-        <h2 id={`${id}-title`}>{title}</h2>
-        <span className="chip pilot">
-          <FlaskConical aria-hidden="true" /> Pilot run, measured
-        </span>
-      </div>
-      <figcaption className="fig-label mono">{caption}</figcaption>
-      {children}
-      {note && <p className="fig-note faint">{note}</p>}
-    </figure>
-  );
-}
-
-function Legend({ items }: { items: { label: string; color: string; dashed?: boolean }[] }) {
-  return (
-    <ul className="fig-legend" aria-label="Legend">
-      {items.map((i) => (
-        <li key={i.label}>
-          <span className={'swatch' + (i.dashed ? ' dashed' : '')} style={{ background: i.color }} aria-hidden="true" />
-          {i.label}
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 // ---------- erasure timeline (gantt) ----------
 
@@ -561,6 +498,19 @@ export function Results() {
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [tab, setTabState] = useState<TabId>(initialTab);
+  const setTab = (t: TabId) => {
+    setTabState(t);
+    setSelected(null);
+    setDetail(null);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* per-viewer convenience only */
+    }
+  };
+  const EXPERIMENT = tab;
+  const isPilot = tab === 'PILOT';
 
   useEffect(() => {
     let live = true;
@@ -571,7 +521,10 @@ export function Results() {
       .then((l) => {
         if (!live) return;
         setList(l);
-        setSelected((cur) => (cur && l.runs.some((r) => r.run === cur) ? cur : defaultRun(l.runs)));
+        setSelected((cur) => {
+          const rs = Array.isArray(l.runs) ? l.runs : [];
+          return cur && rs.some((r) => r.run === cur) ? cur : defaultRun(rs);
+        });
       })
       .catch((e: unknown) => {
         if (!live) return;
@@ -581,7 +534,7 @@ export function Results() {
     return () => {
       live = false;
     };
-  }, [reload]);
+  }, [reload, tab]);
 
   useEffect(() => {
     if (!selected) return;
@@ -595,9 +548,10 @@ export function Results() {
     return () => {
       live = false;
     };
-  }, [selected]);
+  }, [selected, tab]);
 
   const view = resultsView(list, error);
+  const runChip = isPilot ? 'Pilot run, measured' : `${tab} run, measured`;
   const caption = detail ? runLabelText(detail.experiment, detail.label) : '';
 
   return (
@@ -606,9 +560,16 @@ export function Results() {
         <div>
           <h1>Results</h1>
           <p className="muted">
-            Measured runs that <span className="mono">fl_bench</span> wrote under <span className="mono">results/pilot/</span>. Only pilot runs
-            exist so far; experiments E1 to E6 have not been run, so nothing here is a final result.
+            Only runs that <span className="mono">fl_bench</span> wrote: experiments E1 to E6 from <span className="mono">scripts/run_all.sh</span> (<span className="mono">results/E1</span> …), and the
+            pilot runs (<span className="mono">results/pilot/</span>). Nothing here is sample data.
           </p>
+          <div className="tabs results-tabs" role="tablist" aria-label="Experiment">
+            {TABS.map((t) => (
+              <button key={t} role="tab" aria-selected={tab === t} className={'tab' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>
+                {t === 'PILOT' ? 'Pilot' : t}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="head-actions">
           <button className="btn" onClick={() => setReload((n) => n + 1)} aria-label="Reload the list of measured runs">
@@ -617,13 +578,14 @@ export function Results() {
         </div>
       </header>
 
-      {view.kind === 'loading' && (
+      {!isPilot && <ExperimentView exp={tab} reload={reload} />}
+      {isPilot && view.kind === 'loading' && (
         <div className="card" aria-busy="true" aria-label="Loading measured runs">
           <div className="skeleton" style={{ height: 18, width: '30%' }} />
           <div className="skeleton" style={{ height: 120, marginTop: 16 }} />
         </div>
       )}
-      {view.kind === 'error' && (
+      {isPilot && view.kind === 'error' && (
         <div className="banner red" role="alert">
           <AlertTriangle aria-hidden="true" />
           <span>
@@ -631,7 +593,7 @@ export function Results() {
           </span>
         </div>
       )}
-      {view.kind === 'empty' && (
+      {isPilot && view.kind === 'empty' && (
         <section className="card">
           <div className="empty results-empty">
             <BarChart3 aria-hidden="true" />
@@ -650,11 +612,11 @@ export function Results() {
         <>
           <section className="card" aria-labelledby="runs-title">
             <div className="section-head">
-              <h2 id="runs-title">Measured runs</h2>
+              <h2 id="runs-title">{isPilot ? 'Measured runs' : `Every run of ${tab}`}</h2>
               <span className="chip">{view.runs.length}</span>
-              <span className="faint">Choose a run to draw its figures.</span>
+              <span className="faint">Choose a run to draw its own figures{isPilot ? '' : ' below'}.</span>
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap runs-scroll">
               <table className="versions runs-table">
                 <thead>
                   <tr>
@@ -731,10 +693,11 @@ export function Results() {
                   {fmtInt(detail.summary.completed)} of {fmtInt(detail.summary.requests)} erasures completed
                   {detail.summary.censored ? `, ${detail.summary.censored} censored` : ''} · {fmtInt(detail.summary.operations)} operations ·
                   replay {detail.summary.replay_s.toFixed(1)} s · audit log {detail.summary.verify_log} · {String(detail.environment.cpu_model)},{' '}
-                  {String(detail.environment.threads)} threads. One run: no spread, no confidence interval.
+                  {String(detail.environment.threads)} threads. {isPilot ? "One run: no spread, no confidence interval." : "One run of the cell; the experiment view above has the medians over its runs."}
                 </span>
               </div>
               <Figure
+                chip={runChip}
                 id="fig-timeline"
                 wide
                 title="Erasure timeline"
@@ -750,6 +713,7 @@ export function Results() {
                 <ErasureTimeline d={detail} />
               </Figure>
               <Figure
+                chip={runChip}
                 id="fig-steps"
                 title="Step durations"
                 caption={caption}
@@ -758,6 +722,7 @@ export function Results() {
                 <StepDurations d={detail} />
               </Figure>
               <Figure
+                chip={runChip}
                 id="fig-latency"
                 title="Latency by operation"
                 caption={caption}
@@ -766,6 +731,7 @@ export function Results() {
                 <LatencyChart d={detail} />
               </Figure>
               <Figure
+                chip={runChip}
                 id="fig-write"
                 title="Write amplification"
                 caption={caption}
@@ -773,7 +739,7 @@ export function Results() {
               >
                 <WriteChart d={detail} />
               </Figure>
-              <Figure id="fig-lsm" title="LSM shape at the end of the run" caption={caption}>
+              <Figure chip={runChip} id="fig-lsm" title="LSM shape at the end of the run" caption={caption}>
                 <LsmChart d={detail} />
               </Figure>
             </div>

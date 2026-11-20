@@ -349,3 +349,24 @@ Core freeze (2026-11-20): after these changes the gate passed at 9197817 (make t
 5. Tests:
    - bridge/tests/test_demo_deadline.py: a 6 s pause before step 9 gives no DEADLINE_MISSED and 12 events, and step 10 matches demo.expected. A control run with 5 s logs DEADLINE_MISSED and 13 events; it is the deliberate-failure check.
    - tests/e2e/cli_e2e.sh: usage errors, and the deadline stored at authorization = now + 120 s.
+
+## ADR-31: Experiment runner, heat guard and the experiment view (Prompts 20-21)
+1. `scripts/run_all.sh` (a wrapper around run_all.py) runs the 46 distinct cells of evaluation.md section 3, three runs each (138 runs):
+   - E1: A-D with no erasure (4 cells).
+   - E2: erasure fraction 0.1/1/5/10% x A-D (16 cells).
+   - E3: C, D at the default plus deadline 1 and 30 s, budget 2 and 4, coalescing on (12 cells, 2 shared with E2).
+   - E4: subjects 1,000 and 100,000, and versions 1 and 16, x A-D (16 new cells, plus the E2 5% cells as the 10,000/4 point).
+   - E5 reuses the E2 5% cells (burst) and the E1 cells (no burst); E6 reuses the versions 1/4/16 cells. No extra runs.
+   Every cell uses one trace per workload shape, seed 42 (gen_traces.py, written once to results/traces/), so configurations and repetitions replay the same bytes.
+2. Resumability: each finished run appends one JSON line to results/run_all/manifest.jsonl (cell, run, seed, commit, dirty, outcome, completed/requests, wall time, heat redos). A rerun skips those lines. A run directory without a line is an interrupted run, so it is deleted and redone. Every start, finish, heat event and redo goes into results/run_all/run_all.log.
+3. Frozen build: the runs use fl_bench from a detached git worktree at commit 08b406a (/home/sashank/forgetlsm-exp; third_party/rocksdb symlinked and excluded in .git/info/exclude). fl_bench reads the commit and dirty flag from its own source tree when a run ends, so every run records 08b406a, clean, while development continues in the main checkout. The runner script itself runs from the main checkout; it is not part of the measured binary.
+4. Heat guard:
+   - Before a run, if the package is above 80 C, wait until it is below 70 C.
+   - During a run, stop it, cool below 70 C and redo it only when the package stays above 85 C for three consecutive 5-second samples (15 s).
+   - Changed after the first minutes: the package jumps from about 60 C to about 96 C for under 5 s on turbo bursts. The single-sample rule aborted two runs in a row and would have stopped the whole script on the third. Single samples above 85 C are logged as HEAT spike and not acted on.
+   - A run stopped three times (still hot after two cool-downs) ends the script with exit 3.
+5. Page cache: sync, then a write to /proc/sys/vm/drop_caches. Without root the drop fails, so every run records page_cache_dropped = false (evaluation.md: "if permitted; otherwise note that in the manifest"). No sudo.
+6. Threads: fl_bench --threads FL_JOBS (3), as in the pilots. The traces have 4 foreground threads (spec), and fl_bench runs at most 3 workers, because of the deliberate 3-CPU quota and thermal cap (ADR-8 item 7). Budget B = 4 in E3 runs 4 cleanup threads inside the same 3-CPU quota.
+7. Invalid runs (unexpected status) are redone up to twice. After that they are kept, recorded with outcome invalid, and loaded with valid = false.
+8. Catalogue: every finished run is loaded into PostgreSQL schema `experiments` as it completes. It is loaded once per experiment that uses it, under the label `<E>_<cell>_r<n>` (the symlink name), so each experiment's SQL sees its full set of runs. Shared runs (for example the E2 5% cells) appear under several experiment_ids with identical numbers.
+9. Results screen: tabs E1-E6 and Pilot. For E1-E6 the bridge's GET /api/results/{E}/cells gives the median of the per-run statistics with the min-max range for each cell (evaluation.md section 4). Run-level censoring: fewer than half completed means "> T_max". A cell's median is censored when the median run is. Censored values are drawn hatched with no number, and A/B erasure times are never shown as numbers. There is a metric picker, an E5 per-second p95 chart and a cells table, and each run can still be opened for its own figures. Tests: bridge/tests/test_experiments_p20.py (hand-built run files, so the test does not load the CPU while experiments run), plus Vitest.
