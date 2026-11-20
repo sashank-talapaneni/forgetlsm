@@ -23,7 +23,8 @@ Where to read more: design `docs/spec.md`; tests, demo and experiments `docs/eva
 | Bridge and console (Overview, Timeline, Records, Erasure, Audit chain, Results, Demo presenter) | done |
 | PostgreSQL results catalogue | done (six tables, constraints, loader) |
 | Experiments E1-E6 and figures F1-F8 | **not run yet**; only the pilot runs exist (`results/pilot/`, not in git) |
-| Report, tag v1.0, demo recording | not done |
+| Demo backup recording | `docs/recording/demo.webm` (`ui/scripts/record.sh`) |
+| Report, tag v1.0 | not done |
 
 ## 1. Build on Ubuntu (22.04 or newer)
 
@@ -122,7 +123,7 @@ cd ui && npm run dev            # http://localhost:5173, proxies /api to the bri
 
 For the production build: `make ui-build`, then `cd ui && npx vite preview` (http://localhost:4173). The screens are Overview, Timeline, Records, Erasure, Audit chain, Results and Demo. The Demo screen has a presenter mode: → runs the next step, ← goes back, R R restarts, Esc exits. Details are in `docs/ui.md`. To run a live demo, follow `docs/DEMO_CHECKLIST.md`.
 
-Screenshots: `make ui-screens` writes `docs/screens/`. `ui/scripts/review.sh` runs the demo twice through the UI and writes `docs/screens/p19/`.
+Screenshots: `make ui-screens` writes `docs/screens/`. `ui/scripts/review.sh` runs the demo twice through the UI and writes `docs/screens/p19/`. `ui/scripts/record.sh` records the demo video.
 
 ## 7. Benchmarks
 

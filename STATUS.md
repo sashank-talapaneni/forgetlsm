@@ -6,6 +6,10 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
+## Prompt 19c step 3 (2026-11-20): demo backup recording
+- docs/recording/demo.webm: 72 s, 1440x900, VP8, 6.9 MB; headless Chromium (Playwright recordVideo with its bundled ffmpeg in ui/.browsers, no system packages), ten presenter steps from a clean start (POST /api/demo/0), 6 s per step, no page errors. Regenerate: `ui/scripts/record.sh`.
+- Found while checking it: with a pause over 5 s between steps 8 and 9 the cleanup job (paused at 8, run at 9) misses its 5 s real-time deadline, so the engine logs DEADLINE_MISSED (seq 12) before CLEANUP_COMPLETED (seq 13); the request still completes with 0 hits and step 10 says 13 events. Spec behaviour, not changed; documented in docs/DEMO_CHECKLIST.md (timing note). A live presenter will usually see 13.
+
 ## Prompt 19c step 2 (2026-11-20): home folder masked in generated outputs
 - scripts/sql_run.py and scripts/nosql_ops.py replace the home folder (and any /home/<name>/) with /home/user/ in every output; docs/sql/outputs.txt, practice.md and docs/nosql/operations.md regenerated (operations.md also changes because tokens are random per run).
 
@@ -51,7 +55,7 @@ Standing working rules are in CLAUDE.md "Working rules".
 
 ## Next 3 steps (Prompt 19b)
 1. Prompt 20 (docs/PROMPT_PLAN.md): run_all.sh, E1-E3, three runs per cell (long; team decides when; FL_JOBS=3, nice).
-2. Record the backup screencast of `make demo` (docs/demo/), CLAUDE.md "Demo contract".
+2. Decide whether the bridge's step 8/9 should run cleanup with a longer deadline for live demos (today a live demo shows DEADLINE_MISSED).
 3. Reload the catalogue with the experiment runs and rerun `python3 scripts/sql_run.py queries` / `practice` (outputs will change).
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
