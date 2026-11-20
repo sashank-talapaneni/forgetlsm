@@ -13,6 +13,7 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Demo twice through the UI (ui/scripts/review.sh 1): 10/10 outputs identical; screenshots docs/screens/p19/.
 - Tests: Vitest 100 (22 new), bridge pytest 48 (8 new), make test green.
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/results
+- CHECKPOINT (no network): commits e106158, c4ea171, 2b4b1e8 and this one are local only; run `git push origin main` first next session. Parts 2-4 of the Prompt 19 request (README + clean checkout + DEMO_CHECKLIST; SQL constraints, queries, NoSQL operations; SQL practice set) not started.
 
 ## Prompt 18 (P8c, 2026-11-20): Records, Erasure, Audit chain, Demo presenter (ADR-27)
 - Screens: ui/src/screens/Records.tsx, Erasure.tsx, Audit.tsx, Demo.tsx; components Form, Stepper, ChainStrip; lib/validation.ts, lib/erasure.ts, lib/useSubject.ts.
