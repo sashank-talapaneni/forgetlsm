@@ -57,7 +57,7 @@ HOT, COOL, ABORT = 80.0, 70.0, 85.0
 # a run is aborted for heat after ABORT_S continuous seconds above ABORT; a run is disturbed when
 # programs other than the benchmark used more than DISTURB of one core on average in its active phase.
 READY_C, READY_IDLE_S, ABORT_S, DISTURB = 60.0, 90, 15, 0.05
-HARD_STOP_TAIL = "2026-11-21 22:00"
+HARD_STOP = {"2c": "2026-11-21 20:00"}      # ADR-33: start no 100,000-subject run that cannot finish by then
 
 BASE = dict(subjects=10000, versions=4, frac=5, deadline=5, budget=1, coalesce=0)
 
@@ -216,11 +216,22 @@ def is_idle_cell(c):
     return c["config"] in "AB" and c["params"]["frac"] > 0
 
 
-def tier_of(c):
-    """User plan of 2026-11-21: tier 1 = every C/D cell below 100,000 subjects and E1 (all configs);
-    tier 2c = C/D at 100,000 subjects; tier 3 = the A/B cells with an erasure burst (the tail)."""
+SINGLE_AB = {"A_s10000_v4_f5_dl5_b1_c0", "B_s10000_v4_f5_dl5_b1_c0"}
+
+
+def planned_runs(c):
+    """Final plan (ADR-33): every A/B erasure-burst cell is cut except the E2 5% cells, which get one run."""
     if is_idle_cell(c):
-        return "3"
+        return 1 if c["cell"] in SINGLE_AB else 0
+    return 3
+
+
+def tier_of(c):
+    """Final plan (ADR-33): tier 1 = every C/D cell below 100,000 subjects and E1 (all configs);
+    tier 2ab5 = the single A and B runs at the E2 5% burst; tier 2c = C/D at 100,000 subjects;
+    'cut' = the other A/B erasure-burst cells (not run)."""
+    if is_idle_cell(c):
+        return "2ab5" if c["cell"] in SINGLE_AB else "cut"
     if c["params"]["subjects"] == 100000:
         return "2c"
     return "1"
@@ -582,7 +593,7 @@ def schedule(a, todo, threads, tier):
         if os.path.exists(os.path.join(STATE, "STOP")):
             os.unlink(os.path.join(STATE, "STOP"))
             log("STOP file found: stopped cleanly between runs; restart with the same command")
-            return
+            return False
         c, n, tries = queue.pop(0)
         trace = ensure_trace(c["params"], False)
         if hard:
@@ -612,6 +623,7 @@ def schedule(a, todo, threads, tier):
                 log("DISTURBED three times: %s r%d left missing (k of 3 runs)" % (c["cell"], n))
         elif oc != "failed":
             link_and_load(c, r.out, n, not a.no_load)
+    return True
 
 
 def overlap_test(a, threads):
@@ -633,11 +645,12 @@ def measure_idle(seconds):
 
 def order_for(tier, cells, runs, done, recs):
     sup = {(r["cell"], r["run"]) for r in recs if r.get("superseded")}
-    todo = [(c, n) for c in cells if tier_of(c) == tier for n in range(1, runs + 1) if (c["cell"], n) not in done]
+    todo = [(c, n) for c in cells if tier_of(c) == tier for n in range(1, min(runs, planned_runs(c)) + 1)
+            if (c["cell"], n) not in done]
     if tier == "1":       # user order of 2026-11-21 00:45: the redo of the superseded runs first (plan order:
         # E1 A-D, E2 C/D, E3 C deadline 1 s), then the never-run cells (rest of E3, E4 C/D small)
         todo.sort(key=lambda x: (x[0]["cell"], x[1]) not in sup)
-    elif tier == "3":     # by what feeds the figures: E2 5% (E5, E6), E4 1 and 16 versions (E6), E2 other
+    elif tier == "3-retired":     # tier 3 was cut (ADR-33); kept for the record: by what feeds the figures: E2 5% (E5, E6), E4 1 and 16 versions (E6), E2 other
         # fractions, E4 1,000 subjects, E4 100,000 subjects
         def rank(c):
             p = c["params"]
@@ -654,8 +667,9 @@ def order_for(tier, cells, runs, done, recs):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--tier", choices=["1", "2c", "3"], default="1",
-                    help="1 (default): E1-E4 C/D below 100,000 subjects and the redo; 2c: C/D at 100,000; 3: the A/B tail")
+    ap.add_argument("--tier", choices=["1", "2ab5", "2c"], default="1",
+                    help="1 (default): E1 and E2-E4 C/D below 100,000 subjects with the redo; 2ab5: one A and one B run "
+                    "at the E2 5%% burst; 2c: C/D at 100,000 subjects (hard stop 2026-11-21 20:00). Other A/B cells: cut (ADR-33)")
     ap.add_argument("--only", default="E1,E2,E3,E4,E5,E6")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--bin", default=os.environ.get("FL_BENCH", os.path.join(ROOT, "build", "src", "bench", "fl_bench")))
@@ -663,13 +677,13 @@ def main(argv):
     ap.add_argument("--no-load", action="store_true")
     ap.add_argument("--overlap", choices=["off"], default="off", help="overlap was rejected by the overlap test (ADR-31)")
     ap.add_argument("--hard-stop", default=None, help="'YYYY-MM-DD HH:MM': start no run that cannot finish by then "
-                    "(tier 3 default %s)" % HARD_STOP_TAIL)
+                    "(tier 2c default %s)" % HARD_STOP["2c"])
     ap.add_argument("--supersede-since", default=None, help="'YYYY-MM-DD HH:MM': mark runs started then or later as superseded")
     ap.add_argument("--reason", default="disturbed")
     ap.add_argument("--measure-idle", type=int, default=0)
     a = ap.parse_args(argv)
-    if a.tier == "3" and not a.hard_stop:
-        a.hard_stop = HARD_STOP_TAIL
+    if not a.hard_stop:
+        a.hard_stop = HARD_STOP.get(a.tier)
     threads = int(os.environ.get("FL_JOBS", "3"))
     os.makedirs(STATE, exist_ok=True)
     if a.measure_idle:
@@ -679,8 +693,11 @@ def main(argv):
         return 0
     want = set(a.only.split(","))
     cells = [c for c in plan() if want & set(c["experiments"])]
+    full = plan()
+    for c in full:
+        c["runs_planned"], c["tier"] = planned_runs(c), tier_of(c)
     with open(os.path.join(STATE, "plan.json"), "w") as f:
-        json.dump(plan(), f, indent=1)
+        json.dump(full, f, indent=1)
     todo = order_for(a.tier, cells, a.runs, finished(), records())
     print("tier %s: %d runs to run (hard stop %s)" % (a.tier, len(todo), a.hard_stop or "none"))
     if a.dry_run:
@@ -690,11 +707,12 @@ def main(argv):
     log("tier %s started: %d runs (conditions: < %.0f C and %d s idle before each run; heat abort after %d s above %.0f C; "
         "disturbed above %.2f cores of other programs)" % (a.tier, len(todo), READY_C, READY_IDLE_S, ABORT_S, ABORT, DISTURB))
     try:
-        schedule(a, todo, threads, a.tier)
+        complete = schedule(a, todo, threads, a.tier)
     except HeatStop as e:
         log("STOP: %s stopped for heat three times; nothing recorded for it" % e)
         return 3
-    log("tier %s finished; the schedule stops here and waits for the user" % a.tier)
+    if complete:
+        log("tier %s finished; the schedule stops here and waits for the user" % a.tier)
     return 0
 
 

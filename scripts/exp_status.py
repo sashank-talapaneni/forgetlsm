@@ -47,9 +47,14 @@ def main(argv):
                 continue
             runs = list(clean.get(c["cell"], {}).values())
             k = len(runs)
-            tot += 3
-            done += min(k, 3)
-            state = "not run" if k == 0 else ("3 of 3" if k >= 3 else "%d of 3 runs" % k)
+            want = c.get("runs_planned", 3)
+            if want == 0:
+                rows.append((exp, c["cell"], "not run (cut, see ADR-33)", "—", "—", "—", "—", str(sup.get(c["cell"], 0))))
+                continue
+            if want == 1:
+                state = "not run (1 planned)" if k == 0 else "1 run"
+            else:
+                state = "not run" if k == 0 else ("3 of 3" if k >= 3 else "%d of 3 runs" % k)
             ms = [r.get("metrics") or {} for r in runs]
 
             def med(key):
@@ -59,6 +64,8 @@ def main(argv):
                 managed = "—"
             elif c["params"]["frac"] == 0:
                 managed = "no erasure"
+            elif want == 1 and all(m.get("censored") for m in ms):
+                managed = "1 run, pending at the timeout"
             elif 2 * sum(1 for m in ms if m.get("censored")) >= k:
                 managed = "> T_max"
             else:
@@ -67,11 +74,12 @@ def main(argv):
             rows.append((exp, c["cell"], state, fmt_us(med("read_current_p95_us")) if k else "—",
                          fmt_us(med("correct_p95_us")) if k else "—", managed,
                          "%.2f" % wa if wa is not None else "—", str(sup.get(c["cell"], 0))))
-    unique_done = sum(min(len(clean.get(c["cell"], {})), 3) for c in plan)
+    unique_done = sum(min(len(clean.get(c["cell"], {})), c.get("runs_planned", 3)) for c in plan)
+    planned = sum(c.get("runs_planned", 3) for c in plan)
     head = ("Experiment", "Cell", "Clean runs", "read_current p95", "correct p95", "Managed-file latency", "WA", "Superseded")
-    print("Experiment status (%s): %d of %d distinct runs clean; per-experiment rows count shared cells under each "
-          "experiment that uses them. Medians over the clean runs." % (
-              __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M"), unique_done, 3 * len(plan)))
+    print("Experiment status (%s): %d of %d planned distinct runs clean (ADR-33 plan); a cell shared by several "
+          "experiments is listed under each. Medians over the clean runs." % (
+              __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M"), unique_done, planned))
     print()
     print("| " + " | ".join(head) + " |")
     print("|" + "---|" * len(head))

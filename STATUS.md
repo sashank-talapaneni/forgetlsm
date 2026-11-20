@@ -6,41 +6,44 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
-## Prompts 20-21: experiments, plan of 2026-11-21 (user decision; ADR-32)
-**Now:** tier 1 running (started 00:18, restarted 00:57 with the new order), detached; it stops by itself at the end of tier 1 and waits for the user. 5 of 84 tier 1 runs clean. Estimated finish 05:30-07:30 (redo about 2 h, then the rest of E3 and E4 C/D about 2.5 h, plus idle waits: these took 90 s to 6 min, and at 00:38-00:56 other programs used 0.25-0.47 core, so no run could start). A clean stop between runs: `touch results/run_all/STOP` (honoured before the next run).
-- Command, the same for resuming (finished clean runs are skipped; an interrupted run is redone): `FL_JOBS=3 FL_BENCH=/home/sashank/forgetlsm-exp/build/src/bench/fl_bench setsid nohup python3 scripts/run_all.py --overlap off > results/run_all/console_main.out 2>&1 < /dev/null &`. Later tiers add `--tier 2c` or `--tier 3` (tier 3's hard stop is 2026-11-21 22:00 by default). Status table: `python3 scripts/exp_status.py`.
+## Prompts 20-21: experiments, FINAL PLAN of 2026-11-21 01:05 (ADR-33; conditions ADR-32)
+**Now:** tier 1 running (restarted 01:08 under the final plan), detached; it stops by itself at the end of tier 1 and waits for the user. 5 of 84 tier 1 runs clean. Estimate: tier 1 done about 06:00-08:00 (the idle waits are the uncertain part). Then, each on the user's "go": (a) figures, SQL tables, Results screen with missing-cell labels, about 1.5 h; (b) final checks, about 1.5 h; (c) one A and one B run at the E2 5% burst (`--tier 2ab5`), about 30 min; (d) E4 C/D at 100,000 subjects (`--tier 2c`, hard stop 2026-11-21 20:00), about 2-3 h, never measured before (+-1 h).
+- **Cut (ADR-33):** every A/B erasure-burst cell except the single A and B runs at E2 5%, and the whole of the old tier 3. The A/B cells always end at the timeout, so they would add about 10 h and no new information. 26 status rows show "not run (cut, see ADR-33)". Manifest records already made are kept.
+- **Final checks (b):** full make test, fresh-clone build with make demo and make ui-build, regenerate docs/sql/outputs.txt and practice.md, check README.md and DEMO_CHECKLIST.md. **The second tsan run is skipped** because nothing under src/engine changed since the gate it passed (user decision, ADR-33).
+- A STOP at 01:05 logged "tier 1 finished" by mistake; tier 1 was not finished, and a STOP now logs only the stop.
+- Command, the same for resuming (finished clean runs are skipped; an interrupted run is redone): `FL_JOBS=3 FL_BENCH=/home/sashank/forgetlsm-exp/build/src/bench/fl_bench setsid nohup python3 scripts/run_all.py --overlap off > results/run_all/console_main.out 2>&1 < /dev/null &`. Later steps add `--tier 2ab5` (one A and one B run at the E2 5% burst) or `--tier 2c` (C/D at 100,000 subjects, hard stop 2026-11-21 20:00 by default). Status table: `python3 scripts/exp_status.py`.
 - Measured binary: frozen worktree /home/sashank/forgetlsm-exp at commit 08b406a. Log results/run_all/run_all.log; manifest results/run_all/manifest.jsonl; per-second CPU samples results/run_all/cpu/; catalogue schema `experiments` (clean runs only).
 - **Conditions from 2026-11-21:** turbo off (no_turbo 1), physical cooling, platform profile "balanced". Before each run, the package must be below 60 C and the machine idle for 90 s: other programs under 0.05 core on average, counted as below. Heat abort after 15 continuous seconds above 85 C (the fixed check samples every second). Three heat stops of one run stop the schedule. Each manifest record now holds no_turbo, platform_profile, temp_start_c, temp_end_c, other_cpu_cores_active, active_phase_s and headline metrics. **Runs before 2026-11-21 did not record no_turbo, the profile, the temperatures or other-program CPU.**
 - **Disturbance check:** each second, other programs = machine user+nice+system time minus fl_bench, minus kernel threads (they do fl_bench's I/O) and minus the runner itself (recorded separately). Averaged over the active phase: the whole run, or for A/B erasure cells only up to the end of the replay. Above 0.05 core, the run is disturbed: kept in the manifest as superseded, its files moved to results/superseded/, not loaded, and redone at the end of its tier (at most three tries, then left missing). Measured idle baseline at 00:15: 0.10 core, of which 0.044 was Claude Code while it ran a command, plus WhatsApp, Brave and the terminal. While a run is active, Claude Code stays silent (10-minute checks only), and the 90 s idle wait holds a run until the machine is quiet.
 - **Superseded (none deleted; results/superseded/, manifest flags, removed from results/E*/ and the catalogue):** all 38 earlier runs. 35 started at or after 22:30 on 2026-11-20 (movie). The 3 A E1 runs, started 22:28-22:29, were also superseded so that every run shares turbo off and recorded conditions; otherwise the E1 overhead ratios would divide turbo-off B/C/D by a turbo-on A. The overlap test (22:43-23:15) also fell in the movie period; its decision (no overlap) stands and nothing depends on it.
-- **Order (changed by the user at 00:45, 2026-11-21).** Tier 1: first the redo of the superseded runs (E1 A, B, C, D, then E2 C and D, then E3 C deadline 1 s r1-r2), then the rest of E3 C/D and E4 C/D (1,000 subjects, 1 and 16 versions), then any run flagged disturbed. Tier 2, each on the user's "go": (a) figures, SQL tables and the Results screen with real data, including the missing-cell labels in the figures, Results screen, SQL views and E5/E6, written and tested then (no tests while runs are active); (b) final checks (Step B); (c) E4 C/D at 100,000 subjects (6 runs, `--tier 2c`). Tier 3 on "start the tail" (48 runs, `--tier 3`), ordered by what feeds the figures: E2 A/B at 5% (E5, E6), then E4 A/B at 1 and 16 versions (E6), then E2 A/B at 0.1, 1 and 10%, then E4 A/B at 1,000 subjects, then E4 A/B at 100,000 subjects; no run starts that cannot finish by 22:00 on 2026-11-21.
-- **Which of E5 and E6 depend on A or B:** E5 compares E1 (no burst) with E2 at 5%, for each configuration. The A/B no-burst halves are in tier 1, but the A/B burst halves (E2 A/B 5%) are in tier 3. E6 (versions 1, 4, 16 at a 5% burst): all of its A/B cells are erasure cells, so tier 3. Without the tail, E5 and E6 have C and D only, and A/B shows "not run".
+- **Order (final plan, ADR-33).** Tier 1: the redo of the superseded runs first (E1 A, B, C, D; E2 C and D; E3 C deadline 1 s r1-r2), then the rest of E3 and E4 C/D below 100,000 subjects, then the redo of disturbed runs. Tier 2 steps (a)-(d) as above, each on the user's "go". Nothing else runs.
+- **E5 and E6 and A/B (final plan):** they show C and D plus the single A and B 5% point (from step c) where it exists. The A/B erasure time is shown as "1 run, pending at the timeout", never a number. The E6 A/B cells at 1 and 16 versions are cut.
 - Decision taken without asking (CLAUDE.md working rule 1): the user's tier 1 names "E4 at 1,000 subjects for C and D". E4's C/D cells at 1 and 16 versions per record (10,000 subjects) are also put in tier 1, because nothing is dropped and they are neither A/B nor 100,000-subject cells.
 - Earlier history: the overlap test (rejected), the first schedule and the heat stop at 23:46 are in ADR-31 items 10-12 and run_all.log.
 
 ### Experiment status
-Experiment status (2026-11-21 00:56): 4 of 138 distinct runs clean; per-experiment rows count shared cells under each experiment that uses them. Medians over the clean runs.
+Experiment status (2026-11-21 01:07): 5 of 92 planned distinct runs clean (ADR-33 plan); a cell shared by several experiments is listed under each. Medians over the clean runs.
 
 | Experiment | Cell | Clean runs | read_current p95 | correct p95 | Managed-file latency | WA | Superseded |
 |---|---|---|---|---|---|---|---|
-| E1 | A_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E1 | A_s10000_v4_f0_dl5_b1_c0 | 1 of 3 runs | 46 µs | 92 µs | no erasure | 15.50 | 3 |
 | E1 | B_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E1 | C_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E1 | D_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E2 | A_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E2 | B_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | A_s10000_v4_f0p1_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f0p1_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E2 | C_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E2 | D_s10000_v4_f0p1_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E2 | A_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E2 | B_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | A_s10000_v4_f1_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f1_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E2 | C_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E2 | D_s10000_v4_f1_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E2 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E2 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
 | E2 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E2 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E2 | A_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E2 | B_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E2 | A_s10000_v4_f10_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E2 | B_s10000_v4_f10_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E2 | C_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E2 | D_s10000_v4_f10_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E3 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
@@ -55,42 +58,42 @@ Experiment status (2026-11-21 00:56): 4 of 138 distinct runs clean; per-experime
 | E3 | D_s10000_v4_f5_dl5_b2_c0 | not run | — | — | — | — | 0 |
 | E3 | D_s10000_v4_f5_dl5_b4_c0 | not run | — | — | — | — | 0 |
 | E3 | D_s10000_v4_f5_dl5_b1_c1 | not run | — | — | — | — | 0 |
-| E4 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E4 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
 | E4 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E4 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E4 | A_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | A_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | A_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | B_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | B_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | B_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | A_s1000_v4_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E4 | A_s10000_v1_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E4 | A_s10000_v16_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E4 | B_s1000_v4_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E4 | B_s10000_v1_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E4 | B_s10000_v16_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E4 | C_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E4 | C_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E4 | C_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E4 | D_s1000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E4 | D_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E4 | D_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | A_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E4 | B_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E4 | A_s100000_v4_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E4 | B_s100000_v4_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E4 | C_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E4 | D_s100000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E5 | A_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
+| E5 | A_s10000_v4_f0_dl5_b1_c0 | 1 of 3 runs | 46 µs | 92 µs | no erasure | 15.50 | 3 |
 | E5 | B_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E5 | C_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E5 | D_s10000_v4_f0_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E5 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E5 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E5 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E5 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
 | E5 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E5 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E6 | A_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E6 | B_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E6 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
 | E6 | C_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
 | E6 | D_s10000_v4_f5_dl5_b1_c0 | not run | — | — | — | — | 3 |
-| E6 | A_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E6 | A_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E6 | B_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
-| E6 | B_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
+| E6 | A_s10000_v1_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E6 | A_s10000_v16_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E6 | B_s10000_v1_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
+| E6 | B_s10000_v16_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E6 | C_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E6 | C_s10000_v16_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
 | E6 | D_s10000_v1_f5_dl5_b1_c0 | not run | — | — | — | — | 0 |
