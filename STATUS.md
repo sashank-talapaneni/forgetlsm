@@ -6,6 +6,11 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
+## Prompt 19b part 4 (2026-11-20): SQL practice set
+- docs/sql/practice.md: 20 exercises (SELECT/WHERE to transactions), every answer run by `python3 scripts/sql_run.py practice` against schema `pilot` of database forgetlsm; output blocks are psql's real output (one deliberate CHECK violation in exercise 19).
+- Data: `python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before` (4 runs, 1,100 timeline rows, 423 metrics).
+- Try by hand: `PGOPTIONS='-c search_path=pilot' psql -d forgetlsm`
+
 ## Prompt 19 (P8d, 2026-11-20): Results screen, polish, demo reliability (ADR-28)
 - Results screen (ui/src/screens/Results.tsx, lib/results.ts): runs table, run label on every figure, erasure timeline, step durations, latency percentiles, write amplification, LSM shape; empty state; tooltips; keyboard (focus audit 37 stops, 0 without a ring).
 - Bridge: GET /api/results/{exp}/{run} (bridge/forgetlsm_bridge/results.py, bridge/tests/test_results_p19.py, docs/protocol.md); list adds label + written_at.
@@ -13,7 +18,6 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Demo twice through the UI (ui/scripts/review.sh 1): 10/10 outputs identical; screenshots docs/screens/p19/.
 - Tests: Vitest 100 (22 new), bridge pytest 48 (8 new), make test green.
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/results
-- CHECKPOINT (no network): commits e106158, c4ea171, 2b4b1e8 and this one are local only; run `git push origin main` first next session. Parts 2-4 of the Prompt 19 request (README + clean checkout + DEMO_CHECKLIST; SQL constraints, queries, NoSQL operations; SQL practice set) not started.
 
 ## Prompt 18 (P8c, 2026-11-20): Records, Erasure, Audit chain, Demo presenter (ADR-27)
 - Screens: ui/src/screens/Records.tsx, Erasure.tsx, Audit.tsx, Demo.tsx; components Form, Stepper, ChainStrip; lib/validation.ts, lib/erasure.ts, lib/useSubject.ts.
@@ -24,9 +28,9 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/demo and press → ten times; then #/erasure and #/audit (Verify, Tamper demo).
 
 ## Next 3 steps (Prompt 19b)
-1. README.md, clean-checkout check, docs/DEMO_CHECKLIST.md.
-2. PostgreSQL constraints, docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md.
-3. docs/sql/practice.md (20 verified exercises).
+1. Part 3: PostgreSQL constraints (schema + loader + test), docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md.
+2. Part 2: README.md, clean-checkout check, docs/DEMO_CHECKLIST.md.
+3. Rerun `python3 scripts/sql_run.py practice` after the constraint change to re-verify the practice answers.
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
 - Design system ui/src/design/ (tokens, base components, theme); dark strata default, light toggle; lucide-react icons; fonts bundled (no external URLs in ui/dist).

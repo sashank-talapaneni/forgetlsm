@@ -20,7 +20,7 @@
 |17b|P8b|Design pass (DONE: ADR-26): design system, dark strata default + light toggle, terminal drawer, Overview, tabs/compact wall, parallel as-of reads, motion, focus audit, 3 screenshot review rounds|Vitest 51 + build + make test|
 |18|P8c|Erasure panel, hash-chain strip, presenter mode; Records screen: validated forms for insert, correct, hold (place/release) and retention, with client-side validation plus the bridge's 400 messages shown next to each field, and the CLI command with its exact output after each action; thin bridge endpoints wrapping the matching forgetlsm session commands, each with a test and documented in docs/protocol.md (added at Prompt 17)|Playwright run of 10 steps; API tests per new endpoint — done 2026-11-20 (ADR-27)|
 |19|P8d|Results screen, polish, projector size, reduced motion (DONE: ADR-28; Results from measured pilot runs only, demo run twice through the UI 10/10 identical, review rounds in docs/screens/p19/)|Playwright|
-|19b|P10 (early)|README, clean-checkout check, docs/DEMO_CHECKLIST.md; SQL constraints, docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md; docs/sql/practice.md|make test, clean clone|
+|19b|P10 (early)|Part 4 DONE: docs/sql/practice.md (20 verified exercises, scripts/sql_run.py). Next: SQL constraints, docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md; then README, clean-checkout check, docs/DEMO_CHECKLIST.md|make test, clean clone|
 |20|P9a|run_all.sh, E1-E3|cells with 3 runs|
 |21|P9b|E4-E6, make_figures F1-F8, SQL tables|Gate 4|
 |22|P10|README, clean-checkout test, demo recording, tag v1.0|D1-D6|
