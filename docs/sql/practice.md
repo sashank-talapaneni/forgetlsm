@@ -7,6 +7,7 @@ Every answer was run against that database by `scripts/sql_run.py practice`. The
 Set up and rerun:
 
 ```
+psql -d forgetlsm -c 'DROP SCHEMA IF EXISTS pilot CASCADE'     # fresh schema: run_id 1-4 as below
 python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT \
     results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before
 python3 scripts/sql_run.py practice          # reruns every answer, rewrites the output blocks
@@ -73,14 +74,14 @@ LIMIT 3;
 
 ### 3. A computed column in WHERE
 
-In run `D_1000` (run_id 1), list the requests that waited between 1 and 2 seconds from request to authorization. Show `seq` and the wait in seconds (two decimals), shortest wait first.
+In run `D_1000`, list the requests that waited between 1 and 2 seconds from request to authorization. Show `seq` and the wait in seconds (two decimals), shortest wait first.
 
 **Answer**
 
 ```sql
 SELECT seq, round((t_authorized - t_request) / 1e6, 2) AS wait_s
 FROM erasure_timeline
-WHERE run_id = 1
+WHERE run_id = (SELECT run_id FROM run WHERE run_label = 'D_1000')
   AND t_authorized - t_request BETWEEN 1000000 AND 2000000
 ORDER BY wait_s;
 ```
@@ -589,7 +590,8 @@ SELECT run_id, 'warning', 'before the ADR-23 fix: 1 of 500 erasures completed'
 FROM run WHERE run_label = 'D_10000_before';
 
 SAVEPOINT before_bad_insert;
-INSERT INTO run_note (run_id, severity, note) VALUES (1, 'urgent', 'not an allowed severity');
+INSERT INTO run_note (run_id, severity, note)
+SELECT run_id, 'urgent', 'not an allowed severity' FROM run WHERE run_label = 'D_1000';
 ROLLBACK TO SAVEPOINT before_bad_insert;
 
 SELECT n.note_id, r.run_label, n.severity, n.note

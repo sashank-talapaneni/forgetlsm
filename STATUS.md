@@ -6,6 +6,12 @@ Standing working rules are in CLAUDE.md "Working rules".
 - From here on NOTHING under src/engine changes. If a UI or bridge need requires an engine change, stop and report it instead.
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
+## Prompt 19b part 3 (2026-11-20): catalogue constraints, SQL queries, NoSQL operations (ADR-29)
+- analysis/schema.sql: 25 named constraints (DO block, added when missing); ctest catalogue checks 31 constraints and 17 rejected bad rows.
+- docs/sql/queries.sql (12 queries) and docs/sql/outputs.txt (real outputs): `python3 scripts/sql_run.py queries`.
+- docs/nosql/operations.md (8 CLI operations, real outputs, layout and SQL-vs-RocksDB comparison): `python3 scripts/nosql_ops.py` (template docs/nosql/operations.template.md).
+- Practice answers re-verified after the constraints (unchanged outputs).
+
 ## Prompt 19b part 4 (2026-11-20): SQL practice set
 - docs/sql/practice.md: 20 exercises (SELECT/WHERE to transactions), every answer run by `python3 scripts/sql_run.py practice` against schema `pilot` of database forgetlsm; output blocks are psql's real output (one deliberate CHECK violation in exercise 19).
 - Data: `python3 analysis/load_catalogue.py --schema pilot --init --experiment PILOT results/pilot/D_1000 results/pilot/D_10000 results/pilot/D_1000_before results/pilot/D_10000_before` (4 runs, 1,100 timeline rows, 423 metrics).
@@ -28,9 +34,9 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Try by hand: terminal 1 `cd bridge && .venv/bin/python -m forgetlsm_bridge`; terminal 2 `cd ui && npm run dev`; open http://localhost:5173/#/demo and press → ten times; then #/erasure and #/audit (Verify, Tamper demo).
 
 ## Next 3 steps (Prompt 19b)
-1. Part 3: PostgreSQL constraints (schema + loader + test), docs/sql/queries.sql + outputs.txt, docs/nosql/operations.md.
-2. Part 2: README.md, clean-checkout check, docs/DEMO_CHECKLIST.md.
-3. Rerun `python3 scripts/sql_run.py practice` after the constraint change to re-verify the practice answers.
+1. Part 2: README.md at the repository root.
+2. Clean-checkout check (fresh clone: build, make test, make demo, make ui-build), then remove the clone.
+3. docs/DEMO_CHECKLIST.md.
 
 ## Prompt 17b (P8b, 2026-11-20): design pass (ADR-26)
 - Design system ui/src/design/ (tokens, base components, theme); dark strata default, light toggle; lucide-react icons; fonts bundled (no external URLs in ui/dist).

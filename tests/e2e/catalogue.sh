@@ -26,4 +26,30 @@ check "metrics exist" "$(sqlv "select count(*) > 40 from metric m join run r usi
 check "write amplification > 1" "$(sqlv "select value > 1 from metric m join run r using (run_id) where r.run_label='run_D' and name='write_amplification'")" "t"
 check "completion fraction D" "$(sqlv "select value from metric m join run r using (run_id) where r.run_label='run_D' and name='completion_fraction'")" "1"
 check "seed" "$(sqlv "select seed from run where run_label='run_D'")" "3"
+
+# Prompt 19b (ADR-29): every added constraint exists and rejects a row that breaks it.
+check "constraints" "$(sqlv "select count(*) from pg_constraint k join pg_namespace n on n.oid = k.connamespace where n.nspname = '$SCHEMA' and k.contype in ('c', 'u')")" "31"
+rejects() {  # NAME SQL: the statement must fail, naming constraint NAME
+  local out; out="$(psql -X -q -d forgetlsm -c "set search_path to $SCHEMA; $2" 2>&1)"
+  if [[ "$out" == *"violates"*"\"$1\""* ]]; then echo "ok   rejects $1"; else echo "FAIL rejects $1: $out"; fail=1; fi
+}
+RUN="(select run_id from run where run_label = 'run_D')"
+TL="insert into erasure_timeline (run_id, seq, request_id, state, t_request, t_authorized, t_blocked, t_key_removed, t_tombstoned, t_clean, censored)"
+rejects experiment_id_known "insert into experiment values ('E7', 'q', 'v', 'm', 'A-D')"
+rejects configuration_letter_encrypt "insert into configuration (name, encrypt, cleanup, cleanup_budget, coalesce, cleanup_deadline_s, filecheck_poll_ms) values ('A', true, 'background', 1, false, 5, 1000)"
+rejects configuration_letter_cleanup "insert into configuration (name, encrypt, cleanup, cleanup_budget, coalesce, cleanup_deadline_s, filecheck_poll_ms) values ('C', false, 'background', 1, false, 5, 1000)"
+rejects configuration_budget_positive "insert into configuration (name, encrypt, cleanup, cleanup_budget, coalesce, cleanup_deadline_s, filecheck_poll_ms) values ('D', true, 'prioritized', 0, false, 5, 1000)"
+rejects environment_commit_hex "update environment set git_commit = 'not-a-commit'"
+rejects run_completed_plus_censored "update run set completed = completed + 1 where run_label = 'run_D'"
+rejects run_threads_positive "update run set threads = 0 where run_label = 'run_D'"
+rejects run_trace_sha256_hex "update run set trace_sha256 = 'abc' where run_label = 'run_D'"
+rejects timeline_state_known "$TL values ($RUN, 999001, '1', 'DONE', 0, 1, 2, 3, 4, 5, true)"
+rejects timeline_steps_in_order "$TL values ($RUN, 999002, '2', 'COMPLETED', 100, 50, 60, 70, 80, 90, false)"
+rejects timeline_censored_iff_not_completed "$TL values ($RUN, 999003, '3', 'COMPLETED', 0, 1, 2, 3, 4, 5, true)"
+rejects timeline_completed_has_clean "$TL values ($RUN, 999004, '4', 'COMPLETED', 0, 1, 2, 3, 4, null, false)"
+rejects timeline_request_id_digits "$TL values ($RUN, 999005, 'abc', 'REQUESTED', 0, null, null, null, null, null, true)"
+rejects timeline_request_once_per_run "$TL select run_id, seq + 1000000, request_id, state, t_request, t_authorized, t_blocked, t_key_removed, t_tombstoned, t_clean, censored from erasure_timeline where run_id = $RUN limit 1"
+rejects metric_unit_known "insert into metric values ($RUN, 'all', '-', 'x', 1, 'parsecs')"
+rejects metric_value_nonnegative "insert into metric values ($RUN, 'all', '-', 'y', -1, 'us')"
+rejects erasure_timeline_run_id_fkey "$TL values (99999, 1, '1', 'REQUESTED', 0, null, null, null, null, null, true)"
 exit $fail
