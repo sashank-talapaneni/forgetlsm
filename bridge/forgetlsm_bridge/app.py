@@ -12,6 +12,7 @@ and every reply carries the CLI command and the exact text the CLI prints.
   POST   /api/demo/{n}              run demo step n (1-10) in order; n = 0 restarts the demo
   WS     /api/events                one JSON message per command and per new audit event
   GET    /api/results/{experiment}  the measured runs under results/ (summary files only)
+  GET    /api/results/{experiment}/{run}  one run reduced for the Results screen (Prompt 19)
 
 Added in Prompt 18 (ADR-27), each a thin wrapper of one session command:
   POST   /api/records                       insert
@@ -38,6 +39,7 @@ from typing import Optional
 from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from . import results as RS
 from . import tamper as T
 from . import validate as V
 from .demo import Demo, DemoOrderError, transcript
@@ -370,9 +372,30 @@ def create_app(config: EngineConfig, results_dir: Optional[str] = None, poll_s: 
                 except (OSError, ValueError):
                     continue
                 files = sorted(x for x in os.listdir(d) if x.endswith((".csv", ".json")))
-                runs.append({"run": name, "summary": summary, "files": files})
+                entry = {"run": name, "summary": summary, "files": files}
+                try:
+                    entry["label"] = RS.label(d)
+                except (OSError, ValueError):
+                    pass
+                runs.append(entry)
         if not runs:
             return _error(404, "NO_RESULTS", "No measured runs for %s yet (results/%s is empty)." % (exp, exp.lower()))
         return {"experiment": exp, "measured": True, "runs": runs}
+
+    @app.get("/api/results/{experiment}/{run}")
+    def result_run(experiment: str, run: str):
+        exp = experiment.upper()
+        if exp not in EXPERIMENTS:
+            return _error(400, "INVALID_INPUT", "Experiment must be one of: %s." % ", ".join(EXPERIMENTS),
+                          "experiment")
+        if not RS.RUN_NAME.match(run):
+            return _error(400, "INVALID_INPUT", "Run must be a directory name of letters, digits, _ . - "
+                          "(not starting with a dot).", "run")
+        d = os.path.join(b.results_dir, exp.lower(), run)
+        need = ("manifest.json", "summary.json", "statistics.json", "erasure_timeline.csv", "latency.csv")
+        if not all(os.path.isfile(os.path.join(d, f)) for f in need):
+            return _error(404, "NO_RESULTS", "No measured run %s in results/%s (fl_bench writes %s)."
+                          % (run, exp.lower(), ", ".join(need)))
+        return {"experiment": exp, "run": run, "measured": True, **RS.detail(d)}
 
     return app

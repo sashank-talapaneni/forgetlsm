@@ -139,3 +139,12 @@ Input rules: dates are YYYY-MM-DD with a year from 1970. `valid_to` is optional 
 Tamper demo: the bridge pauses commands and copies `checkpoint/checkpoint`, then `log/audit.jsonl` and `sim_clock`, into a new temporary folder. It runs `forgetlsm --db TMP/db --keys TMP/keys --log TMP/log --clock sim verify-log` on the copy, changes the first digit of `real_time` in event `seq` of the copy, and verifies again. It then deletes the folder. The real log is only read; `real_log_sha256` shows it is unchanged. Both verify replies are also sent on WS /api/events as `command` messages with `"tamper": true`. Errors: 409 `NO_EVENTS` (empty log), 409 `CANNOT_EDIT`, 409 `LOG_BUSY`, 400 `seq`.
 
 Subjects: there is no GET /api/subjects. The session has no command that lists or counts subjects, so the endpoint would need a new engine operation (frozen; ADR-27 item 2).
+
+### Endpoints added in Prompt 19 (ADR-28)
+
+| Method and path | Body or query | Answer |
+|---|---|---|
+| GET /api/results/{E1..E6, PILOT} | | as above; each run also has `label`: `{"config", "seed", "subjects", "commit", "dirty", "encrypt", "cleanup"}` |
+| GET /api/results/{E1..E6, PILOT}/{run} | `run` = the fl_bench `--out` directory name | `{"experiment", "run", "measured": true, "label", "summary", "environment", "timeline": [erasure_timeline.csv rows, µs since replay start], "latency": [{"op", "count", "p50", "p95", "p99", "max"}], "write": {"logical_bytes", "flush_bytes", "compaction_write_bytes", "compaction_read_bytes", "wal_bytes", "write_amplification"}, "lsm": {"deepest_level", "column_families": {name: {"files_per_level", "live_sst_bytes", "estimate_num_keys"}}}, "cleanup"}` |
+
+Read-only; reads only the five files fl_bench wrote in `results/<experiment>/<run>/`. Latency percentiles are nearest rank over the measured phase (`start_us >= phase_start_us.measure`), and write amplification is `(flush + compaction write + WAL bytes) / logical bytes`, both exactly as `analysis/load_catalogue.py` (tested against it). `subjects` comes from the header of the trace the run replayed (the manifest's `trace_file`, or a file of the same name next to the run directory) and is `null` when that trace is gone. Errors: 400 `run` (not a plain directory name), 404 `NO_RESULTS` (directory or one of the five files missing).
