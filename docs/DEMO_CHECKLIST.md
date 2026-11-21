@@ -8,7 +8,7 @@ Use this before and during a live demo. Everything runs locally; nothing is load
 - [ ] `make demo` passes. This is also your fallback (see "If something fails").
 - [ ] `make ui-build` succeeds.
 - [ ] Charge the laptop. Close heavy apps (builds use 3 jobs by design; the laptop overheats on all cores).
-- [ ] Optional, for the Results screen: `ls results/pilot/` shows A_1000, B_1000, C_1000, D_1000 and D_10000. Without them the Results screen shows its "No measured runs yet" empty state, which is correct but less interesting.
+- [ ] For the Results screen: `ls results/` shows E1 ... E6 (the experiment runs, about 6 hours to make with `scripts/run_all.py`) and optionally `pilot/` (A_1000, B_1000, C_1000, D_1000 and D_10000). `results/` is not in git, so run the demo on the laptop that made the runs. Without them the Results screen shows its "No measured runs" empty state, which is correct but less interesting.
 
 ## Start everything (about 2 minutes)
 
@@ -52,7 +52,7 @@ Open the URL in the browser at full screen (F11). The bottom bar should say **En
 - [ ] Open the **Demo** screen (`#/demo`). It shows `0/10 run` and step 1 is highlighted.
 - [ ] If anything has been run already, restart: press **R** twice within 2.5 s, or run `curl -s -XPOST localhost:8765/api/demo/0`.
 - [ ] Click the expand icon (top right) for presenter mode.
-- [ ] Look at the **Results** screen once: it should show the five pilot runs, with D_10000 drawn (the newest).
+- [ ] Look at the **Results** screen once: it opens on E1 with tabs E1 to E6 and Pilot. On E2, A and B read "1 run, pending at the timeout" (ADR-33) and C and D have 3 runs each. The Pilot tab shows the five pilot runs.
 
 ## The ten steps (presenter mode: → runs the next step, ← goes back, R R restarts, Esc exits)
 
@@ -78,7 +78,7 @@ Timing note: step 6 authorizes the erasure, step 8 pauses the cleanup job and st
 After step 10 you can also show:
 - **Audit chain:** press Verify. The chain lights up to #6 and breaks red at #7, because step 10 really edited the log. Tamper demo works on a copy and never touches the real log.
 - **Erasure:** the full stepper with every timestamp.
-- **Results:** the pilot figures. Every figure is labelled "Pilot run, measured" with its subject count, configuration, seed and commit.
+- **Results:** the experiment figures E1 to E6 (and the Pilot tab). Every figure is labelled "E<n> run, measured" (or "Pilot run, measured") with its subject count, configuration, seed and commit. The same figures as SVG files are in `docs/report/figures/`.
 
 To run the demo again, press **R R** (or `curl -s -XPOST localhost:8765/api/demo/0`). This is required after step 10, because the real audit log is now edited on purpose. On 2026-11-20 the ten steps were run twice through the UI with a reset in between, and all 10 outputs were identical (`ui/scripts/review.sh`, screenshots in `docs/screens/p19/demo-run*-step*.png`).
 
@@ -92,7 +92,7 @@ To run the demo again, press **R R** (or `curl -s -XPOST localhost:8765/api/demo
 | A step shows a red toast "Step N failed" | Press **R R** to restart, then → through the steps again. They take a second in total. If it fails again, read the toast and terminal 2, and switch to the fallback. |
 | `409 DEMO_ORDER` in a toast | The steps were run out of order (for example from two browser tabs). Press **R R**, keep one tab. |
 | The page is blank or stale after a rebuild | Hard-reload (Ctrl+Shift+R). |
-| Results says "No measured runs yet" | `results/pilot/` is missing on this machine. This is expected on a fresh clone. Show the empty state, or run `scripts/pilot.sh 1000` (about 20 s), then press Reload. |
+| Results says "No measured runs" | `results/E1` ... (or `results/pilot/`) is missing on this machine. This is expected on a fresh clone. Show the empty state and the SVG figures in `docs/report/figures/`, or run `scripts/pilot.sh 1000` (about 20 s) and press Reload on the Pilot tab. |
 | psql: "connection refused" | `sudo systemctl start postgresql`, then `pg_isready`. |
 | psql: `relation "run" does not exist` | You are not in schema `pilot`: use `PGOPTIONS='-c search_path=pilot'`, or reload it (see above). |
 | Anything else, or no time to debug | **Fallback:** run `make demo` in a terminal. It runs the same ten steps with the same engine commands and prints every output, then checks the transcript against `tests/e2e/demo.expected`. Or play the recording (below). |

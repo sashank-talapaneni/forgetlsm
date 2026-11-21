@@ -13,7 +13,7 @@ ForgetLSM keeps the full history of every record in two time dimensions: valid t
 
 Every step goes into an append-only, SHA-256 hash-chained audit log that `verify-log` checks.
 
-Where to read more: design `docs/spec.md`; tests, demo and experiments `docs/evaluation.md`; scope `docs/overview.md`; decisions `docs/decisions.md` (ADR-1 to ADR-29); progress `STATUS.md`.
+Where to read more: design `docs/spec.md`; tests, demo and experiments `docs/evaluation.md`; scope `docs/overview.md`; decisions `docs/decisions.md` (ADR-1 to ADR-33); progress `STATUS.md`.
 
 ## Status (2026-11-20)
 
@@ -22,7 +22,7 @@ Where to read more: design `docs/spec.md`; tests, demo and experiments `docs/eva
 | Engine, CLI, `serve`/`session`, `fl_bench` | done; core frozen at commit 9197817 (T1-T21 and the ten-step demo pass) |
 | Bridge and console (Overview, Timeline, Records, Erasure, Audit chain, Results, Demo presenter) | done |
 | PostgreSQL results catalogue | done (six tables, constraints, loader) |
-| Experiments E1-E6 and figures F1-F8 | **not run yet**; only the pilot runs exist (`results/pilot/`, not in git) |
+| Experiments E1-E6 and figures F1-F8 | done (86 clean runs, ADR-33 plan; figures `docs/report/figures/`, tables `docs/report/tables/`; run files in `results/`, not in git). A/B erasure-burst repeats cut and E4 at 100,000 subjects deferred (future work), ADR-33 |
 | Demo backup recording | `docs/recording/demo.webm` (`ui/scripts/record.sh`) |
 | Report, tag v1.0 | not done |
 
@@ -132,7 +132,7 @@ python3 scripts/gen_traces.py --preset small --seed 3 --out /tmp/t.jsonl
 build/src/bench/fl_bench --trace /tmp/t.jsonl --config D --out /tmp/run_D --threads 3
 ```
 
-Configurations: A (encryption off, background cleanup), B (on, background), C (off, prioritized), D (on, prioritized). A run directory holds `manifest.json`, `summary.json`, `statistics.json`, `erasure_timeline.csv` and `latency.csv`. The Results screen shows the runs under `results/pilot/`. The experiment runs (E1-E6) are not done yet.
+Configurations: A (encryption off, background cleanup), B (on, background), C (off, prioritized), D (on, prioritized). A run directory holds `manifest.json`, `summary.json`, `statistics.json`, `erasure_timeline.csv` and `latency.csv`. The Results screen shows the experiment runs under `results/E1` ... `results/E6`. The experiments are run by `scripts/run_all.py` (conditions in ADR-32, plan in ADR-33; `python3 scripts/exp_status.py` prints the status table), and `python3 scripts/make_figures.py` regenerates F1-F8 and the tables from them.
 
 ## Repository map
 
