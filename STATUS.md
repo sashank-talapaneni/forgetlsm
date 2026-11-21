@@ -7,7 +7,7 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Gate at the freeze: make test 265/265; make tsan 100 passed, 0 warnings; fresh clone `git clone . /tmp/fl && cd /tmp/fl && FL_JOBS=3 nice -n 10 scripts/ci.sh` PASS (bridge test skips there: no venv). make demo PASS against tests/e2e/demo.expected.
 
 ## Prompts 20-21: experiments, FINAL PLAN of 2026-11-21 01:05 (ADR-33; conditions ADR-32)
-**Now: tier 1 FINISHED at 14:29 on 2026-11-21** (runner stopped itself; nothing running). 84 of 86 planned distinct runs clean; every tier 1 cell has 3 of 3 clean runs; nothing censored. Superseded in total 53 (38 from 2026-11-20, 6 in the night run to 02:04, 9 disturbed on 2026-11-21 between 10:41 and 14:25, all redone clean). Paused by the user 12:15-12:19 (wifi outage; runner killed in its READY wait, no run active; logged). The last redos waited about 25 min for idle until WhatsApp was quit. Next, each only on the user's "go": 2(a) figures, SQL tables and Results screen; 2(b) final checks; 2(c) `--tier 2ab5` (the 2 missing runs: one A and one B at E2 5%).
+**Now: tier 1 FINISHED at 14:29 and step 2(c) FINISHED at 15:10 on 2026-11-21** (nothing running). 86 of 86 planned distinct runs clean; every tier 1 cell 3 of 3; nothing censored in tier 1. 2(c): one A and one B run at E2 5%, both 0 of 500 erasures completed by T_max (600 s), shown as "1 run, pending at the timeout" (expected, ADR-33). The first B run (14:47) was disturbed (0.099 cores) and redone clean at 14:59. Superseded in total 54 (38 from 2026-11-20, 6 in the night run to 02:04, 9 in tier 1 on 2026-11-21, 1 in 2(c)). Paused by the user 12:15-12:19 (wifi outage; runner killed in its READY wait, no run active; logged). Next: 2(a) figures, SQL tables and Results screen; then 2(b) final checks (no second tsan).
 - **Deferred (future work, not part of this submission; ADR-33 item 4):** E4 at 100,000 subjects, the former step 2(d). The code and plan entries stay: plan.json gives these 4 cells the status "deferred (future work, not part of this submission)" and 0 planned runs, and `--tier 2c` still runs the C/D cells if wanted later (hard stop default 2026-11-21 20:00, unchanged). The Results screen hides them and lists them as deferred, F8 has only 1,000 and 10,000 subjects on its axis with a deferral note, and the status table shows "deferred (future work)".
 - **Cut (ADR-33):** every A/B erasure-burst cell except the single A and B runs at E2 5%, and the whole of the old tier 3. The A/B cells always end at the timeout, so they would add about 10 h and no new information. 26 status rows show "not run (cut, see ADR-33)". Manifest records already made are kept.
 - **Final checks (b):** full make test, fresh-clone build with make demo and make ui-build, regenerate docs/sql/outputs.txt and practice.md, check README.md and DEMO_CHECKLIST.md. **The second tsan run is skipped** because nothing under src/engine changed since the gate it passed (user decision, ADR-33).
@@ -23,7 +23,7 @@ Standing working rules are in CLAUDE.md "Working rules".
 - Earlier history: the overlap test (rejected), the first schedule and the heat stop at 23:46 are in ADR-31 items 10-12 and run_all.log.
 
 ### Experiment status
-Experiment status (2026-11-21 14:30): 84 of 86 planned distinct runs clean (ADR-33 plan); a cell shared by several experiments is listed under each. Medians over the clean runs.
+Experiment status (2026-11-21 15:11): 86 of 86 planned distinct runs clean (ADR-33 plan); a cell shared by several experiments is listed under each. Medians over the clean runs.
 
 | Experiment | Cell | Clean runs | read_current p95 | correct p95 | Managed-file latency | WA | Superseded |
 |---|---|---|---|---|---|---|---|
@@ -39,8 +39,8 @@ Experiment status (2026-11-21 14:30): 84 of 86 planned distinct runs clean (ADR-
 | E2 | B_s10000_v4_f1_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
 | E2 | C_s10000_v4_f1_dl5_b1_c0 | 3 of 3 | 50 µs | 157 µs | 3.9 s | 34.59 | 5 |
 | E2 | D_s10000_v4_f1_dl5_b1_c0 | 3 of 3 | 91 µs | 292 µs | 4.9 s | 39.41 | 3 |
-| E2 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
-| E2 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E2 | A_s10000_v4_f5_dl5_b1_c0 | 1 run | 63 µs | 618 µs | 1 run, pending at the timeout | 15.54 | 0 |
+| E2 | B_s10000_v4_f5_dl5_b1_c0 | 1 run | 100 µs | 832 µs | 1 run, pending at the timeout | 15.54 | 1 |
 | E2 | C_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 51 µs | 397 µs | 11.8 s | 80.03 | 4 |
 | E2 | D_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 92 µs | 924 µs | 12.4 s | 84.57 | 3 |
 | E2 | A_s10000_v4_f10_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
@@ -59,8 +59,8 @@ Experiment status (2026-11-21 14:30): 84 of 86 planned distinct runs clean (ADR-
 | E3 | D_s10000_v4_f5_dl5_b2_c0 | 3 of 3 | 94 µs | 1.0 ms | 11.6 s | 134.84 | 0 |
 | E3 | D_s10000_v4_f5_dl5_b4_c0 | 3 of 3 | 99 µs | 976 µs | 12.1 s | 154.09 | 0 |
 | E3 | D_s10000_v4_f5_dl5_b1_c1 | 3 of 3 | 91 µs | 970 µs | 6.4 s | 44.29 | 2 |
-| E4 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
-| E4 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E4 | A_s10000_v4_f5_dl5_b1_c0 | 1 run | 63 µs | 618 µs | 1 run, pending at the timeout | 15.54 | 0 |
+| E4 | B_s10000_v4_f5_dl5_b1_c0 | 1 run | 100 µs | 832 µs | 1 run, pending at the timeout | 15.54 | 1 |
 | E4 | C_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 51 µs | 397 µs | 11.8 s | 80.03 | 4 |
 | E4 | D_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 92 µs | 924 µs | 12.4 s | 84.57 | 3 |
 | E4 | A_s1000_v4_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
@@ -83,12 +83,12 @@ Experiment status (2026-11-21 14:30): 84 of 86 planned distinct runs clean (ADR-
 | E5 | B_s10000_v4_f0_dl5_b1_c0 | 3 of 3 | 86 µs | 147 µs | no erasure | 15.62 | 4 |
 | E5 | C_s10000_v4_f0_dl5_b1_c0 | 3 of 3 | 49 µs | 95 µs | no erasure | 15.67 | 3 |
 | E5 | D_s10000_v4_f0_dl5_b1_c0 | 3 of 3 | 88 µs | 152 µs | no erasure | 15.58 | 4 |
-| E5 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
-| E5 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E5 | A_s10000_v4_f5_dl5_b1_c0 | 1 run | 63 µs | 618 µs | 1 run, pending at the timeout | 15.54 | 0 |
+| E5 | B_s10000_v4_f5_dl5_b1_c0 | 1 run | 100 µs | 832 µs | 1 run, pending at the timeout | 15.54 | 1 |
 | E5 | C_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 51 µs | 397 µs | 11.8 s | 80.03 | 4 |
 | E5 | D_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 92 µs | 924 µs | 12.4 s | 84.57 | 3 |
-| E6 | A_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
-| E6 | B_s10000_v4_f5_dl5_b1_c0 | not run (1 planned) | — | — | — | — | 0 |
+| E6 | A_s10000_v4_f5_dl5_b1_c0 | 1 run | 63 µs | 618 µs | 1 run, pending at the timeout | 15.54 | 0 |
+| E6 | B_s10000_v4_f5_dl5_b1_c0 | 1 run | 100 µs | 832 µs | 1 run, pending at the timeout | 15.54 | 1 |
 | E6 | C_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 51 µs | 397 µs | 11.8 s | 80.03 | 4 |
 | E6 | D_s10000_v4_f5_dl5_b1_c0 | 3 of 3 | 92 µs | 924 µs | 12.4 s | 84.57 | 3 |
 | E6 | A_s10000_v1_f5_dl5_b1_c0 | not run (cut, see ADR-33) | — | — | — | — | 0 |
