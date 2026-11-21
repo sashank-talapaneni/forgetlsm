@@ -33,6 +33,7 @@ SELECT experiment_id, cell, config,
        count(*) FILTER (WHERE valid) AS valid_runs,
        string_agg(completed || '/' || requests, ', ' ORDER BY run_label) AS completed_per_run,
        CASE WHEN max(requests) = 0 THEN 'no erasure'
+            WHEN count(*) = 1 AND bool_and(censored) THEN '1 run, pending at the timeout'  -- ADR-33 item 3
             WHEN 2 * count(*) FILTER (WHERE censored) >= count(*) THEN '> T_max (' || round(max(tmax_s)) || ' s)'
             ELSE round((percentile_cont(0.5) WITHIN GROUP (ORDER BY managed_us) FILTER (WHERE NOT censored) / 1e3)::numeric, 1) || ' ms'
        END AS managed_file_median,
@@ -66,7 +67,8 @@ SELECT config,
        string_agg(completed || '/' || requests, ', ' ORDER BY run_label) AS completed_per_run,
        round((percentile_cont(0.5) WITHIN GROUP (ORDER BY block_us) / 1e3)::numeric, 2) AS block_ms,
        round((percentile_cont(0.5) WITHIN GROUP (ORDER BY access_us) / 1e3)::numeric, 2) AS access_removal_ms,
-       CASE WHEN 2 * count(*) FILTER (WHERE censored) >= count(*) THEN '> T_max (' || round(max(tmax_s)) || ' s)'
+       CASE WHEN count(*) = 1 AND bool_and(censored) THEN '1 run, pending at the timeout'  -- ADR-33 item 3
+            WHEN 2 * count(*) FILTER (WHERE censored) >= count(*) THEN '> T_max (' || round(max(tmax_s)) || ' s)'
             ELSE round((percentile_cont(0.5) WITHIN GROUP (ORDER BY managed_us) FILTER (WHERE NOT censored) / 1e3)::numeric, 1) || ' ms'
        END AS managed_file_median,
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY wa)::numeric, 2) AS write_amplification,

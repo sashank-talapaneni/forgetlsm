@@ -156,6 +156,7 @@ export function fmtValue(v: number, unit: Unit): string {
 /** "3.5 s (2.5–4.5 s)", "> T_max (600 s; 2 of 3 runs censored)", or "—". */
 export function aggText(a: Agg | null, unit: Unit, tmaxS = 600): string {
   if (!a) return '—';
+  if (a.over_tmax && a.runs === 1) return '1 run, pending at the timeout'; // ADR-33 item 3
   if (a.over_tmax) return `> T_max (${fmtInt(tmaxS)} s; ${a.runs_over_tmax} of ${a.runs} runs censored)`;
   if (a.median === null) return '—';
   const m = fmtValue(a.median, unit);

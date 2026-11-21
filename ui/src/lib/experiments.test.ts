@@ -42,6 +42,10 @@ describe('experiment view', () => {
     expect(aggText(agg(0.5, 0.25, 0.75), 'fraction')).toBe('50% (25%–75%)');
   });
 
+  it('a single censored run reads "1 run, pending at the timeout" (ADR-33 item 3)', () => {
+    expect(aggText(agg(null, null, null, 1, 1), 'us')).toBe('1 run, pending at the timeout');
+  });
+
   it('names the factor each cell stands for', () => {
     expect(factorOf('E2', P({ erasure_pct: 0.1 })).label).toBe('0.1%');
     expect(factorOf('E3', P({ deadline_s: 30 })).label).toBe('deadline 30 s');

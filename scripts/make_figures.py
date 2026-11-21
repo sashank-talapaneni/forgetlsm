@@ -58,6 +58,8 @@ def esc(s):
 def agg_text(a, unit="us"):
     if not a:
         return "—"
+    if a["over_tmax"] and a["runs"] == 1:
+        return "1 run, pending at the timeout"      # ADR-33 item 3
     if a["over_tmax"]:
         return "> T_max (%d of %d runs censored)" % (a["runs_over_tmax"], a["runs"])
     if a["median"] is None:
@@ -181,7 +183,8 @@ def bars(s, ax, x0, x1, groups, unit="us"):
         for cfg, a in bs:
             if a and a.get("over_tmax"):
                 s.rect(x + 1, ax.top, bw - 2, ax.bottom - ax.top, "url(#hatch)", CFG_COLOR[cfg])
-                s.text(x + bw / 2, ax.top - 4, "> T_max", size=9.5, color="#c62828", anchor="middle")
+                s.text(x + bw / 2, ax.top - 4, "1 run, pending" if a.get("runs") == 1 else "> T_max",
+                       size=9.5, color="#c62828", anchor="middle")
             elif a and a.get("median") is not None:
                 yy = ax.y(a["median"])
                 s.rect(x + 1, yy, bw - 2, ax.bottom - yy, CFG_COLOR[cfg])
@@ -352,7 +355,7 @@ def f3(out):
     ax = Axis(vals or [1e6], 80, 370, log=True, force_hi=600e6)
     ax.draw(s, 80, 870, "t_clean − t_authorized")
     line_chart(s, 80, 870, ax, fr, ["%g%%" % f for f in fr], series)
-    s.text(475, 404, "▲ at the top: censored (fewer than half of the requests clean by T_max = 600 s), no number",
+    s.text(475, 404, "▲ at the top: censored (fewer than half of the requests clean by T_max = 600 s), no number; A and B: 1 run, pending at the timeout",
            size=11, color="#c62828", anchor="middle")
     s.legend(90, 425, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "AB"])
     s.legend(490, 425, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "CD"])
@@ -520,7 +523,7 @@ def f8(out):
             s.text(x0, top + 4, "%s vs %s" % (title, factor), size=12, weight=600)
             ax.draw(s, x0, x0 + 480)
             line_chart(s, x0, x0 + 480, ax, xs, ["{:,}".format(x) for x in xs], series)
-    s.text(16, 830, "▲ at the top: censored (fewer than half of the requests clean by T_max), no number. "
+    s.text(16, 830, "▲ at the top: censored (fewer than half of the requests clean by T_max), no number; A and B: 1 run, pending at the timeout. "
            "100,000 subjects: deferred (future work, not part of this submission; ADR-33).", size=10.5, color="#c62828")
     s.legend(90, 846, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "A"])
     s.legend(370, 846, [(CFG_TEXT[c], CFG_COLOR[c]) for c in "B"])
